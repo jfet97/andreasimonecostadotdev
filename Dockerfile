@@ -20,9 +20,13 @@ ENV NODE_ENV=production PLAYWRIGHT_BROWSERS_PATH=/opt/playwright ASTRO_TELEMETRY
     EDITOR_DATA_DIR=/data EDITOR_TMP_DIR=/tmp/site-editor
 WORKDIR /app
 COPY package.json package-lock.json ./
-RUN npm ci --omit=dev --ignore-scripts \
+# the base image can lag behind Debian security updates, and npm is not used at run time
+RUN apt-get update \
+    && DEBIAN_FRONTEND=noninteractive apt-get -y upgrade \
+    && npm ci --omit=dev --ignore-scripts \
     && npx playwright install --with-deps chromium-headless-shell \
     && npm cache clean --force \
+    && rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx /var/lib/apt/lists/* \
     && install -d -m 0700 -o node -g node /data
 COPY astro.config.mjs ./
 COPY src/ src/
