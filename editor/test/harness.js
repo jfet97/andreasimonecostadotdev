@@ -1,7 +1,9 @@
+import { readFileSync } from 'node:fs';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { createServer, request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { createEditor } from '../server/app.js';
 import { loadConfig } from '../server/config.js';
 import { startGitHub } from './github-stub.js';
@@ -12,12 +14,20 @@ const repository = 'site-owner/site';
 const clientId = 'Iv1.test';
 const clientSecret = 'test-client-secret';
 
+/** Two published articles of the repository, with their historical file names. */
+export const legacy = {
+  en: 'What the heck is a homomorphic mapped type?.en.md',
+  it: 'Che diamine è un mapped type omomorfo?.it.md',
+};
+/** @param {string} name a file in the repository's content/posts */
+export const legacyFile = (name) => readFileSync(join(fileURLToPath(new URL('../../content/posts/', import.meta.url)), name), 'utf8');
+
 /** The public site's article index, as the site build writes it. */
 export const publishedIndex = {
   posts: [
-    { title: 'An older article', date: '2024-03-01', lang: 'en', path: '/posts/an-older-article/' },
-    { title: 'Un articolo <b>in italiano</b>', date: '2025-01-15', lang: 'it', path: '/it/posts/un-articolo-in-italiano/' },
-    { title: 'The newest article', date: '2025-06-01', lang: 'en', path: '/posts/the-newest-article/' },
+    { title: 'Che diamine è un mapped type omomorfo?', date: '2023-09-14', lang: 'it', path: '/it/posts/che-diamine-%C3%A8-un-mapped-type-omomorfo/', source: legacy.it },
+    { title: 'Un articolo <b>in MDX</b>', date: '2025-01-15', lang: 'it', path: '/it/posts/un-articolo-mdx/', source: 'Un articolo MDX.it.mdx' },
+    { title: 'What the heck is a homomorphic mapped type?', date: '2023-12-28', lang: 'en', path: '/posts/what-the-heck-is-a-homomorphic-mapped-type/', source: legacy.en },
   ],
 };
 
@@ -50,6 +60,8 @@ export async function startEditor() {
   const secretFile = join(folder, 'client-secret');
   await writeFile(secretFile, `${clientSecret}\n`, { mode: 0o600 });
   const github = await startGitHub({ clientId, clientSecret, repository, users: { owner, other } });
+  // the base branch also has the published Markdown articles of the index
+  github.push('main', Object.fromEntries(Object.values(legacy).map((name) => [`content/posts/${name}`, legacyFile(name)])));
   const site = await startSite();
 
   /** @type {(req: import('node:http').IncomingMessage, res: import('node:http').ServerResponse) => void} */
