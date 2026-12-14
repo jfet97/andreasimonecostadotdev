@@ -155,7 +155,9 @@ export class Publisher {
 
       // record a merge or a close first: an open pull request takes further changes, otherwise a new branch starts
       ({ draft } = await this.#refresh(github, draft));
-      const onBase = await github.file(file.path, this.baseBranch);
+      // one base commit for the check below and for a new branch, so the base cannot change in between
+      const base = (await github.request('GET', `git/ref/heads/${this.baseBranch}`)).object.sha;
+      const onBase = await github.file(file.path, base);
       // only a merge of this draft may have created the file on the base branch
       if (onBase && !draft.published) {
         throw new HttpError(409, draft.path
@@ -174,9 +176,8 @@ export class Publisher {
 
       let head = await github.ref(branch);
       if (!head) {
-        const base = await github.request('GET', `git/ref/heads/${this.baseBranch}`);
         try {
-          head = await github.request('POST', 'git/refs', { ref: `refs/heads/${branch}`, sha: base.object.sha });
+          head = await github.request('POST', 'git/refs', { ref: `refs/heads/${branch}`, sha: base });
         } catch (error) {
           // a retry after a lost response finds the branch already there
           if (!(error instanceof GitHubError && error.status === 422)) throw error;
@@ -211,7 +212,7 @@ export class Publisher {
         pr = await github.pull(pr.number);
         this.#assertOurs(pr, branch);
       }
-      await this.#assertChanges(github, pr, file);
+      await this.#assertChanges(github, pr, file, Boolean(draft.published));
       /** @type {string | undefined} */
       let warning;
       if (!pr.auto_merge) {
@@ -234,20 +235,27 @@ export class Publisher {
   }
 
   /**
-   * The pull request may change only the article file, to exactly the content the editor wrote.
-   * Otherwise the editor turns auto-merge off and refuses to go on.
-   * @param {GitHub} github @param {any} pr @param {{ path: string, content: string }} file
+   * The pull request may change only the article file, to exactly the content the editor wrote. A first
+   * publication may only add the file, and the base branch must still not have it. Otherwise the editor
+   * turns auto-merge off and refuses to go on.
+   * @param {GitHub} github @param {any} pr @param {{ path: string, content: string }} file @param {boolean} published
    */
-  async #assertChanges(github, pr, file) {
-    const diff = await github.request('GET', `compare/${encodeURIComponent(this.baseBranch)}...${pr.head.sha}`);
-    const files = /** @type {{ filename: string, status: string, sha: string }[]} */ (diff.files ?? []);
-    const only = files.length === 1 && files[0].filename === file.path && ['added', 'modified'].includes(files[0].status)
-      && files[0].sha === blobSha(file.content);
-    if (!only) {
+  async #assertChanges(github, pr, file, published) {
+    const refuse = async (/** @type {string} */ message) => {
       if (pr.auto_merge) {
         await github.graphql('mutation($id: ID!) { disablePullRequestAutoMerge(input: { pullRequestId: $id }) { clientMutationId } }', { id: pr.node_id });
       }
-      throw new HttpError(409, `Pull request #${pr.number} changes more than this article, or other content. Close it on GitHub, then publish again.`);
+      throw new HttpError(409, message);
+    };
+    const diff = await github.request('GET', `compare/${encodeURIComponent(this.baseBranch)}...${pr.head.sha}`);
+    const files = /** @type {{ filename: string, status: string, sha: string }[]} */ (diff.files ?? []);
+    const allowed = published ? ['added', 'modified'] : ['added'];
+    const only = files.length === 1 && files[0].filename === file.path && allowed.includes(files[0].status)
+      && files[0].sha === blobSha(file.content);
+    if (!only) await refuse(`Pull request #${pr.number} changes more than this article, or other content. Close it on GitHub, then publish again.`);
+    // another change may have added the same file to the base branch after this branch started
+    if (!published && (await github.file(file.path, this.baseBranch))) {
+      await refuse(`${file.path} is already on ${this.baseBranch} from another change. Close pull request #${pr.number} and start a new draft.`);
     }
   }
 

@@ -55,7 +55,9 @@ export async function startGitHub({ clientId, clientSecret, repository, users })
     const head = pr.state === 'open' ? refs.get(pr.head.ref) ?? pr.head.sha : pr.head.sha;
     const runs = checks.get(head) ?? [];
     const passed = runs.length > 0 && runs.every((run) => run.status === 'completed' && run.conclusion === 'success');
-    const mergeable = pr.mergeable_state ?? (!isAncestor(refs.get('main') ?? '', head) ? 'behind' : passed ? 'clean' : 'blocked');
+    const main = refs.get('main') ?? '';
+    const mergeable = pr.mergeable_state
+      ?? (conflicts(main, head) ? 'dirty' : !isAncestor(main, head) ? 'behind' : passed ? 'clean' : 'blocked');
     return { ...pr, head: { ...pr.head, sha: head }, mergeable_state: mergeable };
   }
 
@@ -65,16 +67,28 @@ export async function startGitHub({ clientId, clientSecret, repository, users })
     return (commits.get(commit)?.parents ?? []).some((parent) => isAncestor(ancestor, parent));
   }
 
+  /** @param {string} base @param {string} head */
+  function mergeBase(base, head) {
+    const queue = [head];
+    while (queue.length) {
+      const commit = /** @type {string} */ (queue.shift());
+      if (isAncestor(commit, base)) return commit;
+      queue.push(...(commits.get(commit)?.parents ?? []));
+    }
+    return '';
+  }
+
+  /** both sides changed one file differently since their merge base, as in an add/add conflict */
+  function conflicts(/** @type {string} */ base, /** @type {string} */ head) {
+    const tree = (/** @type {string} */ commit) => trees.get(commits.get(commit)?.tree ?? '') ?? new Map();
+    const [start, left, right] = [tree(mergeBase(base, head)), tree(base), tree(head)];
+    return [...new Set([...left.keys(), ...right.keys()])].some((name) =>
+      left.get(name) !== start.get(name) && right.get(name) !== start.get(name) && left.get(name) !== right.get(name));
+  }
+
   /** the files that differ between the merge base of base and head, and head, as GitHub's compare lists them */
   function compare(/** @type {string} */ base, /** @type {string} */ head) {
-    const queue = [head];
-    let mergeBase = '';
-    while (queue.length && !mergeBase) {
-      const commit = /** @type {string} */ (queue.shift());
-      if (isAncestor(commit, base)) mergeBase = commit;
-      else queue.push(...(commits.get(commit)?.parents ?? []));
-    }
-    const before = trees.get(commits.get(mergeBase)?.tree ?? '') ?? new Map();
+    const before = trees.get(commits.get(mergeBase(base, head))?.tree ?? '') ?? new Map();
     const after = trees.get(commits.get(head)?.tree ?? '') ?? new Map();
     const files = [];
     for (const [filename, id] of after) {
@@ -96,9 +110,12 @@ export async function startGitHub({ clientId, clientSecret, repository, users })
   const server = createServer(async (req, res) => {
     const url = new URL(req.url ?? '/', 'http://stub');
     const method = req.method ?? 'GET';
+    let path = '';
     const json = (/** @type {number} */ status, /** @type {unknown} */ value) => {
       res.writeHead(status, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify(value));
+      // runs before the editor can read the answer and send its next request
+      if (path) stub.afterRequest?.(method, path, url.searchParams);
     };
     try {
       const data = await body(req);
@@ -158,7 +175,8 @@ export async function startGitHub({ clientId, clientSecret, repository, users })
         return json(200, { data: { enablePullRequestAutoMerge: { clientMutationId: null } } });
       }
       if (!url.pathname.startsWith(prefix)) return json(404, { message: 'Not Found' });
-      const path = decodeURIComponent(url.pathname.slice(prefix.length));
+      path = decodeURIComponent(url.pathname.slice(prefix.length));
+      stub.beforeRequest?.(method, path, url.searchParams);
       let match;
 
       if ((match = /^git\/ref\/heads\/(.+)$/.exec(path)) && method === 'GET') {
@@ -204,7 +222,8 @@ export async function startGitHub({ clientId, clientSecret, repository, users })
         return json(201, { sha: id });
       }
       if ((match = /^contents\/(.+)$/.exec(path)) && method === 'GET') {
-        const head = refs.get(url.searchParams.get('ref') ?? 'main');
+        const ref = url.searchParams.get('ref') ?? 'main';
+        const head = refs.get(ref) ?? (commits.has(ref) ? ref : undefined);
         const id = head && trees.get(commits.get(head)?.tree ?? '')?.get(match[1]);
         return id ? json(200, { path: match[1], sha: id }) : json(404, { message: 'Not Found' });
       }
@@ -235,6 +254,7 @@ export async function startGitHub({ clientId, clientSecret, repository, users })
         const head = refs.get(pr.head.ref) ?? '';
         if (data.expected_head_sha !== head) return json(422, { message: 'expected head sha mismatch' });
         const main = refs.get('main') ?? '';
+        if (conflicts(main, head)) return json(422, { message: 'merge conflict between base and head' });
         const merged = new Map([...trees.get(commits.get(main)?.tree ?? '') ?? [], ...trees.get(commits.get(head)?.tree ?? '') ?? []]);
         const tree = sha();
         trees.set(tree, merged);
@@ -271,6 +291,10 @@ export async function startGitHub({ clientId, clientSecret, repository, users })
     errors: [],
     /** @type {((number: number) => void) | undefined} runs before GitHub enables auto-merge */
     beforeAutoMerge: undefined,
+    /** @type {((method: string, path: string, query: URLSearchParams) => void) | undefined} runs before a repository request */
+    beforeRequest: undefined,
+    /** @type {((method: string, path: string, query: URLSearchParams) => void) | undefined} runs after a repository answer */
+    afterRequest: undefined,
     revoked, writes, refs, pulls, checks, blobs, commits, trees, existing,
     /** @param {string} branch @param {string} path */
     file(branch, path) {

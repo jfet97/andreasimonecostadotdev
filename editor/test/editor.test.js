@@ -339,6 +339,50 @@ describe('publishing', () => {
     assert.match(/** @type {string} */ (github.file('main', 'content/posts/shared-slug.en.md')), /title: "First"/);
   });
 
+  test('a same-path commit on main during a first publish is never replaced', async () => {
+    const { github } = editor;
+    const client = editor.client();
+    await client.signIn(owner.login);
+    const theirs = 'An article that another change added.';
+    /** @type {((path: string) => void)[]} */
+    const moments = [
+      // just before the editor reads the base branch
+      (path) => {
+        github.beforeRequest = (method, route) => {
+          if (method !== 'GET' || route !== 'git/ref/heads/main') return;
+          github.beforeRequest = undefined;
+          github.push('main', { [path]: theirs });
+        };
+      },
+      // just after the editor found the file missing, before it creates the branch
+      (path) => {
+        github.afterRequest = (method, route) => {
+          if (method !== 'GET' || route !== `contents/${path}`) return;
+          github.afterRequest = undefined;
+          github.push('main', { [path]: theirs });
+        };
+      },
+    ];
+    for (const [index, arm] of moments.entries()) {
+      const slug = `raced-${index}`;
+      const path = `content/posts/${slug}.en.md`;
+      const draft = await newDraft(client, article({ slug, title: `Raced ${index}` }));
+      arm(path);
+      const response = await publish(client, draft);
+      assert.equal(response.status, 409, JSON.stringify(response.data));
+      assert.match(response.data.error, /already/);
+      assert.equal(github.file('main', path), theirs, 'the other change stays on main');
+      const prs = [...github.pulls.values()].filter((pr) => pr.head.ref.startsWith(`editor/${draft.id}-`));
+      for (const pr of prs) {
+        assert.equal(pr.auto_merge, null, 'auto-merge is never armed');
+        assert.equal(pr.merged, false);
+        // GitHub sees the same conflict and would not merge either
+        assert.equal((await client.json(`/editor/api/drafts/${draft.id}/status`)).data.state, 'conflict');
+      }
+      assert.equal(prs.length, index, 'a branch from the checked base opens a pull request that conflicts');
+    }
+  });
+
   test('merges directly only when the required job passed on the unmoved head', async () => {
     const { github } = editor;
     const client = editor.client();
