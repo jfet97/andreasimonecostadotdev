@@ -1,0 +1,28 @@
+name: Site CI
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verify-personal-site-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Verify site
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 10
+    env:
+      ASTRO_TELEMETRY_DISABLED: 1
+      PUBLIC_OCAML_PLAYGROUND_URL: ${{ vars.PUBLIC_OCAML_PLAYGROUND_URL }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/build-site
+        with:
+          image: personal-site:pr

@@ -18,7 +18,7 @@ blog page (site origin)                 runner (dedicated origin)
 | Path | Content |
 | --- | --- |
 | `app/` | The runner: the document root of the runner origin. |
-| `app/_headers` | Response headers, in the Cloudflare Pages / Netlify format; the dev server applies it. |
+| `app/_headers` | Response headers in the Cloudflare Pages format. The dev server applies them. |
 | `app/vendor/ocaml/` | Toplevel assets, not in Git: `worker.js` (5.2 MB, 1.1 MB gzipped) and `stdlib.cmis.js` (0.3 MB). |
 | `embed/ocaml-playground-embed.js` | Module for the blog that turns static examples into playgrounds. |
 | `server/nginx.conf.template` | The same headers for an nginx container. |
