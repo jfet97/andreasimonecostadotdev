@@ -1,0 +1,98 @@
+---
+import { copy, type Language } from '../lib/site';
+
+interface Props { lang: Language }
+const { lang } = Astro.props;
+const labels = copy[lang];
+
+/*
+ * Utterances stays the default until the Remark42 backend runs and the old comments are imported.
+ * PUBLIC_COMMENTS_PROVIDER=remark42 switches every article; deploy/comments.md has the cutover.
+ */
+const provider = import.meta.env.PUBLIC_COMMENTS_PROVIDER || 'utterances';
+if (provider !== 'utterances' && provider !== 'remark42') {
+  throw new Error('PUBLIC_COMMENTS_PROVIDER must be utterances or remark42.');
+}
+const remark42 = provider === 'remark42'
+  ? new URL(import.meta.env.PUBLIC_REMARK42_URL || 'https://comments.andreasimonecosta.dev')
+  : undefined;
+if (remark42) {
+  const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(remark42.hostname);
+  if ((remark42.protocol !== 'https:' && !(loopback && remark42.protocol === 'http:'))
+    || remark42.hostname === Astro.site?.hostname || remark42.username || remark42.password || remark42.pathname !== '/') {
+    throw new Error('PUBLIC_REMARK42_URL must be the HTTPS origin of a separate comments host.');
+  }
+}
+// the SITE the Remark42 server is configured with
+const remark42Site = 'andreasimonecosta';
+// the thread key: the canonical address, encoded and with its trailing slash, as the importer writes it
+const page = new URL(Astro.url.pathname, Astro.site).href;
+const search = new URL('https://github.com/jfet97/blog-comments/issues');
+search.searchParams.set('q', `is:issue ${Astro.url.pathname.replace(/^\//, '').replace(/\/$/, '')}`);
+---
+<section
+  class="article-discussion"
+  aria-labelledby="discussion-title"
+  data-discussion
+  data-provider={provider}
+  data-host={remark42?.origin}
+  data-site={remark42 && remark42Site}
+  data-url={remark42 && page}
+  data-locale={lang}
+>
+  <h2 id="discussion-title">{labels.discussion}</h2>
+  <button type="button" class="quiet-button" data-load-comments hidden>{labels.showComments}</button>
+  <div data-comments></div>
+  {!remark42 && <a href={search}>{labels.onGitHub}</a>}
+</section>
+<script>
+  type Theme = 'light' | 'dark';
+  type Remark42Window = Window & {
+    remark_config?: Record<string, unknown>;
+    REMARK42?: { changeTheme?: (theme: Theme) => void };
+  };
+
+  const discussion = document.querySelector<HTMLElement>('[data-discussion]');
+  const button = discussion?.querySelector<HTMLButtonElement>('[data-load-comments]');
+  const comments = discussion?.querySelector<HTMLElement>('[data-comments]');
+  if (discussion && button && comments) {
+    const { provider, host, site, url, locale } = discussion.dataset;
+    const remark42 = window as Remark42Window;
+    const theme = (): Theme => getComputedStyle(document.documentElement).colorScheme === 'dark'
+      || (!document.documentElement.dataset.theme && matchMedia('(prefers-color-scheme: dark)').matches)
+      ? 'dark' : 'light';
+    let attempts = 0;
+    button.hidden = false;
+    button.addEventListener('click', () => {
+      button.disabled = true;
+      const script = document.createElement('script');
+      script.async = true;
+      script.addEventListener('load', () => { button.hidden = true; });
+      script.addEventListener('error', () => {
+        button.disabled = false;
+        script.remove();
+      });
+      if (provider === 'remark42') {
+        remark42.remark_config = {
+          host, site_id: site, url, node: comments, theme: theme(), locale, inline_confirm: true,
+        };
+        script.type = 'module';
+        // the page keeps a failed module fetch for its URL, so a retry asks for a new one
+        script.src = `${host}/web/embed.mjs${attempts++ ? `?retry=${attempts}` : ''}`;
+        document.head.append(script);
+        return;
+      }
+      script.src = 'https://utteranc.es/client.js';
+      script.setAttribute('repo', 'jfet97/blog-comments');
+      script.setAttribute('issue-term', 'pathname');
+      script.setAttribute('label', 'Comment');
+      script.setAttribute('theme', `github-${theme()}`);
+      script.crossOrigin = 'anonymous';
+      comments.append(script);
+    });
+    window.addEventListener('site-theme-change', () => {
+      if (provider === 'remark42') remark42.REMARK42?.changeTheme?.(theme());
+      else comments.querySelector('iframe')?.contentWindow?.postMessage({ type: 'set-theme', theme: `github-${theme()}` }, 'https://utteranc.es');
+    });
+  }
+</script>

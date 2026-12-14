@@ -22,6 +22,8 @@ jobs:
       IMAGE: ghcr.io/jfet97/andreasimonecostadotdev-release
       ASTRO_TELEMETRY_DISABLED: 1
       PUBLIC_OCAML_PLAYGROUND_URL: ${{ vars.PUBLIC_OCAML_PLAYGROUND_URL }}
+      PUBLIC_COMMENTS_PROVIDER: ${{ vars.PUBLIC_COMMENTS_PROVIDER }}
+      PUBLIC_REMARK42_URL: ${{ vars.PUBLIC_REMARK42_URL }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:

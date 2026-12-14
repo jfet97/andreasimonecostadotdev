@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 const origin = new URL(process.argv[2]);
 const canonicalOrigin = 'https://andreasimonecosta.dev';
 const draft = '/posts/ocaml-snippet-preview/';
+const comments = process.env.PUBLIC_COMMENTS_PROVIDER || 'utterances';
 
 async function get(path, status = 200) {
   const response = await fetch(new URL(path, origin), {
@@ -49,6 +50,7 @@ for (const edition of editions) {
     article.includes(`hreflang="${alternate.lang}" href="${canonicalOrigin}${alternate.article}"`),
     `missing translation for ${edition.article}`,
   );
+  assert.ok(article.includes(`data-provider="${comments}"`), `${edition.article} should load ${comments} comments`);
   const archive = await (await get(edition.archive)).text();
   assert.ok(archive.includes(`href="${edition.article}"`), `${edition.archive} should link to the public article`);
   assert.ok(!archive.includes(draft), `${edition.archive} should exclude drafts`);
@@ -62,4 +64,4 @@ for (const edition of editions) {
 
 const missing = await (await get(draft, 404)).text();
 assert.ok(missing.includes('Page not found'), 'the static origin should serve the site 404');
-console.log('Site smoke checks passed: health, images, bilingual article URLs, feeds, sitemaps and draft exclusion.');
+console.log('Site smoke checks passed: health, images, bilingual article URLs, comments provider, feeds, sitemaps and draft exclusion.');
