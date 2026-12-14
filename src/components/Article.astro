@@ -192,6 +192,8 @@ search.searchParams.set('q', `is:issue ${Astro.url.pathname.replace(/^\//, '').r
       fragment = target && { ...target, y: window.scrollY };
       schedule();
     };
+    const navigation = performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined;
+    const syncInitialPosition = navigation?.type === 'back_forward' ? schedule : syncFragment;
 
     outline.addEventListener('click', (event) => {
       // a second visit to the same fragment does not fire hashchange
@@ -204,8 +206,11 @@ search.searchParams.set('q', `is:issue ${Astro.url.pathname.replace(/^\//, '').r
     window.addEventListener('scroll', schedule, { passive: true });
     window.addEventListener('resize', schedule);
     window.addEventListener('hashchange', syncFragment);
-    window.addEventListener('pageshow', syncFragment);
+    window.addEventListener('pageshow', (event) => {
+      if (event.persisted) schedule();
+      else syncInitialPosition();
+    });
     new ResizeObserver(schedule).observe(article);
-    syncFragment();
+    syncInitialPosition();
   }
 </script>
