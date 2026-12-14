@@ -10,7 +10,8 @@
     "check": "astro check",
     "test": "node --test \"scripts/**/*.test.mjs\"",
     "build": "astro build",
-    "preview": "astro preview"
+    "preview": "astro preview",
+    "test:editor": "node --test 'editor/test/*.test.js'"
   },
   "dependencies": {
     "@astrojs/markdown-satteri": "^0.5.0",

@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="robots" content="noindex, nofollow">
+<title>Site editor</title>
+<link rel="stylesheet" href="/editor/assets/editor.css">
+<script type="module" src="/editor/assets/editor.js"></script>
+</head>
+<body>
+<header class="bar">
+  <a class="brand" href="#/">Site editor</a>
+  <div class="bar-controls">
+    <label class="theme-control">
+      <span class="visually-hidden">Color theme</span>
+      <select id="theme">
+        <option value="system">System</option>
+        <option value="light">Light</option>
+        <option value="dark">Dark</option>
+      </select>
+    </label>
+    <span id="account" class="muted"></span>
+    <button type="button" id="sign-out" class="quiet">Sign out</button>
+  </div>
+</header>
+
+<main>
+  <p id="error" class="error" role="alert" hidden>
+    <span id="error-text"></span>
+    <button type="button" id="error-action" class="quiet" hidden></button>
+  </p>
+
+  <section id="list-view" class="list-view" aria-labelledby="list-title" hidden>
+    <div class="list-head">
+      <h1 id="list-title">Drafts</h1>
+      <button type="button" id="new-draft" class="primary">New draft</button>
+    </div>
+    <p id="list-empty" class="muted" hidden>No drafts yet. Start one, and it is saved privately as you write.</p>
+    <ul id="drafts" class="drafts" role="list"></ul>
+  </section>
+
+  <section id="draft-view" class="draft-view" aria-labelledby="draft-title" hidden>
+    <div class="draft-head">
+      <a class="back" href="#/">All drafts</a>
+      <h1 id="draft-title" class="visually-hidden">Draft</h1>
+      <p id="save-state" class="muted" role="status"></p>
+    </div>
+
+    <div class="panes" role="group" aria-label="Show">
+      <button type="button" data-show="write" aria-pressed="true">Write</button>
+      <button type="button" data-show="preview" aria-pressed="false">Preview</button>
+    </div>
+
+    <div id="workspace" class="workspace" data-show="write">
+      <form id="draft-form" class="write" autocomplete="off">
+        <details id="details" open>
+          <summary>Article details</summary>
+          <div class="fields">
+            <div class="field wide">
+              <label for="title">Title</label>
+              <input id="title" name="title" maxlength="200" required enterkeyhint="next">
+            </div>
+            <div class="field wide">
+              <label for="description">Description <span class="muted">(optional)</span></label>
+              <input id="description" name="description" maxlength="400" enterkeyhint="next">
+            </div>
+            <fieldset class="field">
+              <legend>Language</legend>
+              <div class="choices">
+                <label><input type="radio" name="lang" value="en"> English</label>
+                <label><input type="radio" name="lang" value="it"> Italiano</label>
+              </div>
+            </fieldset>
+            <div class="field">
+              <label for="date">Date</label>
+              <input id="date" name="date" type="date" required>
+            </div>
+            <div class="field wide">
+              <label for="slug">Slug</label>
+              <input id="slug" name="slug" maxlength="100" required autocapitalize="none" autocorrect="off" spellcheck="false" aria-describedby="slug-hint">
+              <p id="slug-hint" class="hint">Letters, digits and hyphens. It sets the address, and it is fixed after publication.</p>
+            </div>
+            <div class="field">
+              <label for="translation">Translation key <span class="muted">(optional)</span></label>
+              <input id="translation" name="translation" maxlength="100" autocapitalize="none" autocorrect="off" spellcheck="false" aria-describedby="translation-hint">
+              <p id="translation-hint" class="hint">Use the same key on both language versions.</p>
+            </div>
+            <div class="field">
+              <label for="series">Series <span class="muted">(optional)</span></label>
+              <input id="series" name="series" aria-describedby="list-hint">
+            </div>
+            <div class="field">
+              <label for="categories">Topics <span class="muted">(optional)</span></label>
+              <input id="categories" name="categories" aria-describedby="list-hint">
+            </div>
+            <div class="field">
+              <label for="tags">Tags <span class="muted">(optional)</span></label>
+              <input id="tags" name="tags" aria-describedby="list-hint">
+            </div>
+            <p id="list-hint" class="hint wide">Separate series, topics and tags with commas.</p>
+          </div>
+        </details>
+        <div class="field body-field">
+          <label for="body">Article text (Markdown)</label>
+          <textarea id="body" name="body" spellcheck="true" autocapitalize="sentences" aria-describedby="body-hint"></textarea>
+          <p id="body-hint" class="hint">Fenced <code>mermaid</code> blocks become diagrams. Other fenced blocks get syntax highlighting.</p>
+        </div>
+      </form>
+
+      <section class="preview" aria-labelledby="preview-title">
+        <div class="preview-head">
+          <h2 id="preview-title" class="visually-hidden">Preview</h2>
+          <p id="preview-state" class="muted" role="status"></p>
+          <button type="button" id="refresh-preview" class="quiet">Refresh preview</button>
+        </div>
+        <iframe id="preview" title="Article preview" sandbox="allow-same-origin" referrerpolicy="no-referrer"></iframe>
+      </section>
+    </div>
+
+    <section class="publication" aria-labelledby="publication-title">
+      <h2 id="publication-title">Publication</h2>
+      <p id="publish-state" role="status"></p>
+      <ul id="problems" class="problems"></ul>
+      <ul id="checks" class="checks" role="list"></ul>
+      <div class="actions">
+        <button type="button" id="publish" class="primary">Publish</button>
+        <button type="button" id="refresh-status" class="quiet">Refresh status</button>
+        <button type="button" id="delete" class="quiet danger">Delete draft</button>
+      </div>
+    </section>
+  </section>
+</main>
+
+<dialog id="confirm" aria-labelledby="confirm-title" aria-describedby="confirm-text">
+  <form method="dialog">
+    <h2 id="confirm-title"></h2>
+    <p id="confirm-text"></p>
+    <div class="actions">
+      <button value="cancel" class="quiet">Cancel</button>
+      <button value="ok" id="confirm-ok" class="primary"></button>
+    </div>
+  </form>
+</dialog>
+</body>
+</html>

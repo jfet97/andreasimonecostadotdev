@@ -1,0 +1,14 @@
+---
+import type { GetStaticPaths } from 'astro';
+import { getCollection } from 'astro:content';
+import Article from '../../../../src/components/Article.astro';
+import { postPath } from '../../../../src/lib/content';
+
+export const getStaticPaths = (async () => (await getCollection('posts')).map((post) => ({
+  params: { path: postPath(post).slice(1, -1) },
+  props: { post },
+}))) satisfies GetStaticPaths;
+
+const { post } = Astro.props;
+---
+<Article post={post} related={[]} />

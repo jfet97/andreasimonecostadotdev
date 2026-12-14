@@ -8,3 +8,15 @@
 !playground/server/nginx.conf.template
 !playground/app/
 !playground/app/**
+!package.json
+!package-lock.json
+!astro.config.mjs
+!src/
+!src/**
+!static/
+!static/images/
+!static/images/avatar.jpg
+!editor/
+!editor/**
+editor/test
+editor/preview/.astro

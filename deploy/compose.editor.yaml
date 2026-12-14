@@ -1,0 +1,63 @@
+services:
+  editor:
+    image: ${EDITOR_IMAGE:-site-editor:local}
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    environment:
+      EDITOR_PUBLIC_ORIGIN: https://${EDITOR_HOSTNAME:?Set EDITOR_HOSTNAME to the editor's own hostname}
+      EDITOR_OWNER_ID: ${EDITOR_OWNER_ID:?Set EDITOR_OWNER_ID to the owner's numeric GitHub user ID}
+      EDITOR_GITHUB_CLIENT_ID: ${EDITOR_GITHUB_CLIENT_ID:?Set EDITOR_GITHUB_CLIENT_ID to the GitHub App client ID}
+      EDITOR_GITHUB_CLIENT_SECRET_FILE: /run/secrets/editor_github_client_secret
+    secrets: [editor_github_client_secret]
+    volumes:
+      - drafts:/data
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,noexec,size=256m,mode=1777
+      - /app/editor/preview/.astro:rw,nosuid,nodev,noexec,size=128m,uid=1000,gid=1000,mode=0700
+    pids_limit: 256
+    mem_limit: 1g
+    cpus: 2.0
+    logging:
+      driver: local
+      options:
+        max-size: "5m"
+        max-file: "3"
+    healthcheck:
+      test: [CMD, node, -e, "fetch('http://127.0.0.1:8080/healthz').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+      start_period: 5s
+      start_interval: 1s
+    networks: [ingress]
+    labels:
+      traefik.enable: "true"
+      traefik.docker.network: traefik-net
+      traefik.http.routers.site-editor.rule: Host(`${EDITOR_HOSTNAME}`)
+      traefik.http.routers.site-editor.entrypoints: websecure
+      traefik.http.routers.site-editor.tls.certresolver: letsencrypt
+      traefik.http.routers.site-editor.service: site-editor
+      # the site's own /editor/ address only redirects to the editor's origin
+      traefik.http.routers.site-editor-entry.rule: Host(`${SITE_HOST:?Set SITE_HOST to the site hostname}`) && (Path(`/editor`) || PathPrefix(`/editor/`))
+      traefik.http.routers.site-editor-entry.entrypoints: websecure
+      traefik.http.routers.site-editor-entry.tls.certresolver: letsencrypt
+      traefik.http.routers.site-editor-entry.middlewares: site-editor-entry
+      traefik.http.routers.site-editor-entry.service: site-editor
+      traefik.http.middlewares.site-editor-entry.redirectregex.regex: ^https?://[^/]+/editor.*
+      traefik.http.middlewares.site-editor-entry.redirectregex.replacement: https://${EDITOR_HOSTNAME}/editor/
+      traefik.http.services.site-editor.loadbalancer.server.port: "8080"
+
+secrets:
+  editor_github_client_secret:
+    file: ${EDITOR_GITHUB_CLIENT_SECRET_PATH:?Set EDITOR_GITHUB_CLIENT_SECRET_PATH to the client secret file}
+
+volumes:
+  drafts:
+
+networks:
+  ingress:
+    external: true
+    name: traefik-net

@@ -15,6 +15,23 @@ RUN test -s /usr/share/nginx/html/vendor/ocaml/worker.js \
         < /etc/nginx/templates/playground.conf.template > /etc/nginx/conf.d/default.conf
 USER 101:101
 
+FROM node:24.24.0-bookworm-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8 AS editor
+ENV NODE_ENV=production PLAYWRIGHT_BROWSERS_PATH=/opt/playwright ASTRO_TELEMETRY_DISABLED=1 \
+    EDITOR_DATA_DIR=/data EDITOR_TMP_DIR=/tmp/site-editor
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev --ignore-scripts \
+    && npx playwright install --with-deps chromium-headless-shell \
+    && npm cache clean --force \
+    && install -d -m 0700 -o node -g node /data
+COPY astro.config.mjs ./
+COPY src/ src/
+COPY static/images/avatar.jpg static/images/
+COPY editor/ editor/
+USER node
+EXPOSE 8080
+CMD ["node", "editor/server/main.js"]
+
 FROM origin AS website
 COPY deploy/site.nginx.conf /etc/nginx/conf.d/default.conf
 COPY dist/ /usr/share/nginx/html/

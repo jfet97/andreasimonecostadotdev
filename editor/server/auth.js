@@ -1,0 +1,160 @@
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+
+export const sessionCookie = '__Host-editor-session';
+export const loginCookie = '__Host-editor-login';
+const sessionLifetime = 8 * 60 * 60 * 1000;
+const loginLifetime = 10 * 60 * 1000;
+const maxSessions = 10;
+const maxLogins = 50;
+
+const token = () => randomBytes(32).toString('base64url');
+
+/** @param {string} a @param {string} b */
+function same(a, b) {
+  const left = Buffer.from(a);
+  const right = Buffer.from(b);
+  return left.length === right.length && timingSafeEqual(left, right);
+}
+
+/**
+ * @typedef {object} Session
+ * @property {number} userId
+ * @property {string} login
+ * @property {string} token GitHub user access token, kept only in memory
+ * @property {number} expiresAt
+ */
+
+/**
+ * GitHub App user authorization: authorization code with state and PKCE, then a check that the
+ * account's immutable numeric ID is the owner's. Sessions are opaque random IDs held in memory.
+ */
+export class Auth {
+  /** @type {Map<string, { state: string, verifier: string, expiresAt: number }>} */
+  #logins = new Map();
+  /** @type {Map<string, Session>} */
+  #sessions = new Map();
+
+  /** @param {import('./config.js').Config} config */
+  constructor(config) {
+    this.config = config;
+    this.redirectUri = `${config.origin}/editor/auth/callback`;
+  }
+
+  /** Starts a sign-in. The nonce goes in a cookie that ties the callback to this browser. */
+  begin(now = Date.now()) {
+    for (const [key, login] of this.#logins) if (login.expiresAt <= now) this.#logins.delete(key);
+    while (this.#logins.size >= maxLogins) this.#logins.delete(this.#logins.keys().next().value ?? '');
+    const nonce = token();
+    const state = token();
+    const verifier = token();
+    this.#logins.set(nonce, { state, verifier, expiresAt: now + loginLifetime });
+    const url = new URL('/login/oauth/authorize', this.config.githubUrl);
+    url.search = new URLSearchParams({
+      client_id: this.config.clientId,
+      redirect_uri: this.redirectUri,
+      state,
+      code_challenge: createHash('sha256').update(verifier).digest('base64url'),
+      code_challenge_method: 'S256',
+      allow_signup: 'false',
+      prompt: 'select_account',
+    }).toString();
+    return { nonce, url: url.href, maxAge: loginLifetime / 1000 };
+  }
+
+  /**
+   * Finishes a sign-in and returns a session ID, or the reason it failed.
+   * @param {string | undefined} nonce @param {URLSearchParams} query
+   * @returns {Promise<{ session: string, login: string } | { error: 'expired' | 'denied' | 'failed' }>}
+   */
+  async finish(nonce, query, now = Date.now()) {
+    const pending = nonce ? this.#logins.get(nonce) : undefined;
+    if (nonce) this.#logins.delete(nonce);
+    const state = query.get('state');
+    if (!pending || pending.expiresAt <= now || !state || !same(state, pending.state)) return { error: 'expired' };
+    const code = query.get('code');
+    if (!code) return { error: 'failed' };
+
+    const response = await fetch(new URL('/login/oauth/access_token', this.config.githubUrl), {
+      method: 'POST',
+      headers: { Accept: 'application/json', 'Content-Type': 'application/json', 'User-Agent': 'site-editor' },
+      body: JSON.stringify({
+        client_id: this.config.clientId,
+        client_secret: this.config.clientSecret,
+        code,
+        redirect_uri: this.redirectUri,
+        code_verifier: pending.verifier,
+      }),
+      redirect: 'error',
+      signal: AbortSignal.timeout(15_000),
+    });
+    const grant = await response.json().catch(() => ({}));
+    if (!response.ok || typeof grant.access_token !== 'string') return { error: 'failed' };
+
+    const user = await this.#user(grant.access_token);
+    if (!user) return { error: 'failed' };
+    if (user.id !== this.config.ownerId) {
+      // another account: keep nothing and revoke the token it just granted
+      await this.revoke(grant.access_token);
+      console.warn(`Editor sign-in refused for GitHub user ${user.id}.`);
+      return { error: 'denied' };
+    }
+
+    const lifetime = Math.min(sessionLifetime, Number.isFinite(grant.expires_in) ? grant.expires_in * 1000 - 60_000 : sessionLifetime);
+    for (const [key, session] of this.#sessions) if (session.expiresAt <= now) this.#sessions.delete(key);
+    while (this.#sessions.size >= maxSessions) this.#sessions.delete(this.#sessions.keys().next().value ?? '');
+    const id = token();
+    this.#sessions.set(id, { userId: user.id, login: user.login, token: grant.access_token, expiresAt: now + lifetime });
+    console.info(`Editor sign-in for GitHub user ${user.id}.`);
+    return { session: id, login: user.login };
+  }
+
+  /** @param {string} accessToken @returns {Promise<{ id: number, login: string } | null>} */
+  async #user(accessToken) {
+    const response = await fetch(new URL('/user', this.config.apiUrl), {
+      headers: { Accept: 'application/vnd.github+json', Authorization: `Bearer ${accessToken}`, 'User-Agent': 'site-editor' },
+      redirect: 'error',
+      signal: AbortSignal.timeout(15_000),
+    });
+    const user = await response.json().catch(() => null);
+    return response.ok && Number.isSafeInteger(user?.id) && typeof user.login === 'string' ? user : null;
+  }
+
+  /** @param {string} accessToken */
+  async revoke(accessToken) {
+    try {
+      await fetch(new URL(`/applications/${encodeURIComponent(this.config.clientId)}/token`, this.config.apiUrl), {
+        method: 'DELETE',
+        headers: {
+          Accept: 'application/vnd.github+json',
+          Authorization: `Basic ${Buffer.from(`${this.config.clientId}:${this.config.clientSecret}`).toString('base64')}`,
+          'Content-Type': 'application/json',
+          'User-Agent': 'site-editor',
+        },
+        body: JSON.stringify({ access_token: accessToken }),
+        redirect: 'error',
+        signal: AbortSignal.timeout(15_000),
+      });
+    } catch {
+      // revocation is best effort; the token is already discarded
+    }
+  }
+
+  /** @param {string | undefined} id @returns {Session | undefined} */
+  session(id, now = Date.now()) {
+    if (!id) return undefined;
+    const session = this.#sessions.get(id);
+    if (!session) return undefined;
+    if (session.userId !== this.config.ownerId || session.expiresAt <= now) {
+      this.#sessions.delete(id);
+      return undefined;
+    }
+    return session;
+  }
+
+  /** @param {string | undefined} id */
+  end(id) {
+    const session = id ? this.#sessions.get(id) : undefined;
+    if (id) this.#sessions.delete(id);
+    return session;
+  }
+}
