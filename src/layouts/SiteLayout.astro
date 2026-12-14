@@ -23,6 +23,7 @@ const canonical = new URL(Astro.url.pathname, Astro.site);
 const socialImage = new URL(image ?? '/images/avatar.jpg', Astro.site);
 const favicon = await getImage({ src: avatar, width: 32, height: 32, fit: 'cover', format: 'png' });
 const feed = localPath(lang, '/index.xml');
+const year = new Date().getUTCFullYear();
 const nav = [
   ['writing', localPath(lang, '/posts/')],
   ['courses', localPath(lang, '/courses/')],
@@ -79,6 +80,7 @@ const nav = [
     <footer class="site-footer shell">
       <div class="footer-identity">
         <a href={localPath(lang)}>{author}</a>
+        <small>© {year} {author}</small>
         <small>P.IVA IT01412620450</small>
       </div>
       <nav aria-label={lang === 'en' ? 'External links' : 'Link esterni'}>
@@ -86,7 +88,7 @@ const nav = [
         <a href="https://www.linkedin.com/in/andrea-simone-costa/">LinkedIn</a>
         <a rel="me" href="https://fosstodon.org/@andreasimonecosta">Mastodon</a>
         <a class="visually-hidden" rel="me" href="https://mastodon.social/@andreasimonecosta" tabindex="-1">Mastodon.social</a>
-        <a href={feed}>RSS</a>
+        <a href={feed}>{labels.subscribe}</a>
       </nav>
     </footer>
     <script>

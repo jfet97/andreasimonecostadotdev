@@ -19,7 +19,7 @@ export const copy = {
     onGitHub: 'Find the discussion on GitHub', draft: 'Draft preview',
     noCourses: 'The current course listings are in Italian.',
     missing: 'Page not found', home: 'Back to the homepage',
-    series: 'Series', categories: 'Topics', tags: 'Tags', rss: 'RSS feed',
+    series: 'Series', categories: 'Topics', tags: 'Tags', rss: 'RSS feed', subscribe: 'Subscribe via RSS',
   },
   it: {
     writing: 'Articoli', courses: 'Corsi', about: 'Chi sono',
@@ -32,7 +32,7 @@ export const copy = {
     sameSeries: 'Altri articoli della serie', discussion: 'Discussione', showComments: 'Mostra i commenti',
     onGitHub: 'Cerca la discussione su GitHub', draft: 'Anteprima della bozza',
     noCourses: '', missing: 'Pagina non trovata', home: 'Torna alla pagina iniziale',
-    series: 'Serie', categories: 'Argomenti', tags: 'Tag', rss: 'Feed RSS',
+    series: 'Serie', categories: 'Argomenti', tags: 'Tag', rss: 'Feed RSS', subscribe: 'Segui via RSS',
   },
 };
 
