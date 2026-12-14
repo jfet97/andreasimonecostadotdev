@@ -1,18 +1,20 @@
 # Site editor
 
-A private, browser-based editor for articles at `/editor/` on the site. The site
-owner signs in with GitHub, writes Markdown drafts that stay on the editor's
-server, previews them with the site's own article page, and publishes them as a
-pull request. The protected `main` branch, its required check and the existing
-publish workflow decide when an article goes live. The editor never writes to
-`main`.
+A private, browser-based editor for articles. It runs on its own origin, such
+as `https://editor.example.com/editor/`, apart from the public site and its
+comment scripts. The site's own `/editor/` address only redirects there. The
+site owner signs in with GitHub, writes Markdown drafts that stay on the
+editor's server, previews them with the site's own article page, and publishes
+them as a pull request. The protected `main` branch, its required check and the
+existing publish workflow decide when an article goes live. The editor never
+writes to `main`.
 
 ```
-browser ──/editor/──> reverse proxy ──> editor container (Node, no framework)
-                          │                ├─ drafts: JSON files on a private volume
-                          │                ├─ preview: child process, site's Astro build
-                          │                └─ GitHub API: owner's user token, in memory
-                          └──other paths──> static site container (unchanged)
+editor origin ──> reverse proxy ──> editor container (Node, no framework)
+                       │                ├─ drafts: JSON files on a private volume
+                       │                ├─ preview: child process, site's Astro build
+                       │                └─ GitHub API: owner's user token, in memory
+site origin ─────────> └──> static site container (unchanged); /editor/ redirects
 ```
 
 | Path | Content |
@@ -28,15 +30,21 @@ browser ──/editor/──> reverse proxy ──> editor container (Node, no f
 `state` and PKCE). After GitHub returns, the editor reads the account's numeric
 ID and compares it with `EDITOR_OWNER_ID`. Any other account gets a 403 page,
 and the editor revokes its token at once. A session is an opaque random ID in a
-`__Host-` cookie (`HttpOnly`, `Secure`, `SameSite=Strict`). Sessions and tokens
-live only in memory; a restart signs the owner out. Every route except the
+`__Host-` cookie (`HttpOnly`, `Secure`, `SameSite=Strict`) on the editor's
+origin only. Sessions and tokens live only in memory; a restart signs the owner
+out. Signing out expires only the editor's own cookies. Every route except the
 sign-in pages and `/healthz` refuses requests without a session, including the
-preview and its assets.
+preview and its assets. The editor refuses requests for any host other than the
+one in `EDITOR_PUBLIC_ORIGIN`, and requests that other sites start, except links
+to its sign-in pages.
 
 **Drafts.** Each draft is a JSON file in `EDITOR_DATA_DIR` (folder mode 0700,
 file mode 0600). Saves carry a revision number, so two tabs cannot overwrite
-each other. A draft stays after publication, so later edits update the same
-article.
+each other. When a save fails, for example because the session ended, the text
+stays in the page: the editor asks before it leaves the draft or signs out, and
+a new sign-in in another tab lets the owner save it. A draft stays after
+publication, so later edits update the same article. Its first submission fixes
+the slug and language, and so the article's file.
 
 **Preview.** The editor writes the draft as a plain `.md` file and runs
 `preview/build.js` in a child process. The child gets the file and a minimal
@@ -48,23 +56,31 @@ supported: drafts are Markdown only.
 
 **Publishing.** Publish commits `content/posts/<slug>.<lang>.md` to a branch
 named `editor/<draft>-<n>`, opens or updates a pull request against `main`, and
-asks GitHub to merge it (squash) when the required checks pass. If GitHub
-reports the pull request ready, the editor merges it only after every check
-passed. The editor shows the check state, a branch behind `main`, conflicts, the
-merge and the publish workflow's result. Publishing again is safe: the editor
-reuses the open pull request and skips unchanged commits. After the merge, the
-existing workflow builds the site image and the server pulls it as before.
+asks GitHub to merge it (squash) when the required checks pass. Before that, it
+checks that the pull request still merges that branch into `main` and changes
+only this article, to the content it wrote; auto-merge is bound to that head
+commit. A file that is already on `main` and was not published by this draft is
+never replaced. If GitHub reports the pull request ready, the editor merges it
+only when the `Verify site` job from GitHub Actions passed on the same head.
+The editor shows the state of that job, a branch behind `main`, conflicts, the
+merge and the result of the `publish` job. Publishing again is safe: the editor
+reuses the open pull request, skips unchanged commits and opens no pull request
+when nothing changed since the last merge. After the merge, the existing
+workflow builds the site image and the server pulls it as before.
 
 ## Provision
 
-These steps need the site owner's GitHub account and access to the server that
-runs the site. They use placeholders; keep the real values out of the
-repository.
+These steps need the site owner's GitHub account, the site's DNS and access to
+the server that runs the site. They use placeholders: `SITE_HOST` is the site's
+hostname and `EDITOR_HOSTNAME` the editor's own, such as `editor.example.com`.
+Keep the real values out of the repository.
 
-1. **Create a GitHub App** in the owner's account settings (Developer settings,
+1. **Point `EDITOR_HOSTNAME` at the server** with a DNS record, as for the site.
+   The reverse proxy gets its certificate like the site's.
+2. **Create a GitHub App** in the owner's account settings (Developer settings,
    GitHub Apps, New GitHub App):
    - Homepage URL: the site URL.
-   - Callback URL: `https://SITE_HOST/editor/auth/callback`.
+   - Callback URL: `https://EDITOR_HOSTNAME/editor/auth/callback`.
    - Expire user authorization tokens: on.
    - Request user authorization during installation: off. Device flow: off.
    - Webhook: off.
@@ -72,9 +88,9 @@ repository.
      write, Checks read-only, Metadata read-only. No other permissions or
      events.
    - Where can this GitHub App be installed: only on this account.
-2. **Install the App** on the owner's account, for the site repository only.
-3. **Record the Client ID** from the App page. It is not secret.
-4. **Generate a client secret** on the App page. Do not generate a private
+3. **Install the App** on the owner's account, for the site repository only.
+4. **Record the Client ID** from the App page. It is not secret.
+5. **Generate a client secret** on the App page. Do not generate a private
    key; the editor does not use one. Save the secret on the server in a file
    outside the repository that only the container user can read:
 
@@ -83,27 +99,30 @@ repository.
    sudo install -m 0400 -o 1000 -g 1000 /dev/stdin /PATH/TO/editor-client-secret
    ```
 
-5. **Find the owner's numeric user ID**: `gh api users/OWNER_LOGIN --jq .id`.
-6. **Build the image** on the server, or build it elsewhere and push it to a
+6. **Find the owner's numeric user ID**: `gh api users/OWNER_LOGIN --jq .id`.
+7. **Build the image** on the server, or build it elsewhere and push it to a
    private registry:
 
    ```sh
    docker build --platform linux/arm64 --target editor -t site-editor:local .
    ```
 
-7. **Start the editor** next to the site, on the same reverse proxy network:
+8. **Start the editor** next to the site, on the same reverse proxy network:
 
    ```sh
-   SITE_HOST=SITE_HOST EDITOR_OWNER_ID=OWNER_ID EDITOR_GITHUB_CLIENT_ID=CLIENT_ID \
-   EDITOR_GITHUB_CLIENT_SECRET_PATH=/PATH/TO/editor-client-secret \
+   SITE_HOST=SITE_HOST EDITOR_HOSTNAME=EDITOR_HOSTNAME EDITOR_OWNER_ID=OWNER_ID \
+   EDITOR_GITHUB_CLIENT_ID=CLIENT_ID EDITOR_GITHUB_CLIENT_SECRET_PATH=/PATH/TO/editor-client-secret \
    docker compose -f deploy/compose.editor.yaml up -d
    ```
 
-   Set `EDITOR_IMAGE` if the image comes from a registry. The proxy sends
-   `/editor` and `/editor/*` to the editor and all other paths to the site.
-8. **Check** `https://SITE_HOST/editor/`: sign in as the owner, create a draft
-   and preview it. Then sign in with another GitHub account and confirm that
-   the editor refuses it.
+   Set `EDITOR_IMAGE` if the image comes from a registry. The proxy sends every
+   request for `EDITOR_HOSTNAME` to the editor, and redirects `/editor` and
+   `/editor/*` on `SITE_HOST` to `https://EDITOR_HOSTNAME/editor/`. The compose
+   file builds the editor's origin and its proxy rule from the same
+   `EDITOR_HOSTNAME`, and the editor refuses any other host.
+9. **Check** `https://EDITOR_HOSTNAME/editor/`: sign in as the owner, create a
+   draft and preview it. Then sign in with another GitHub account and confirm
+   that the editor refuses it.
 
 To rotate the client secret, generate a new one on the App page, replace the
 file, restart the editor and delete the old secret on GitHub. To remove access
@@ -117,12 +136,14 @@ before publication.
 
 | Variable | Meaning |
 | --- | --- |
-| `EDITOR_PUBLIC_ORIGIN` | Public origin of the site, such as `https://example.com`. |
+| `EDITOR_PUBLIC_ORIGIN` | The editor's own public origin, such as `https://editor.example.com`. Origin only: no path. |
 | `EDITOR_OWNER_ID` | Numeric GitHub user ID of the only account that may sign in. |
 | `EDITOR_GITHUB_CLIENT_ID` | GitHub App client ID. |
 | `EDITOR_GITHUB_CLIENT_SECRET_FILE` | File with the GitHub App client secret. |
 | `EDITOR_DATA_DIR` | Private folder for drafts. |
 | `EDITOR_REPOSITORY` | `owner/name` of the site repository. Default: this repository. |
 | `EDITOR_BASE_BRANCH` | Branch that pull requests target. Default: `main`. |
+| `EDITOR_REQUIRED_CHECK` | GitHub Actions job that must pass before a merge. Default: `Verify site`. |
+| `EDITOR_RELEASE_CHECK` | GitHub Actions job that publishes the site after a merge. Default: `publish`. |
 | `EDITOR_TMP_DIR` | Folder for preview assets and caches. Default: the system temp folder. |
 | `EDITOR_HOST`, `EDITOR_PORT` | Listening address. Default: `0.0.0.0:8080`. |

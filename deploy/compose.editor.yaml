@@ -7,7 +7,7 @@ services:
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
     environment:
-      EDITOR_PUBLIC_ORIGIN: https://${SITE_HOST:?Set SITE_HOST to the site hostname}
+      EDITOR_PUBLIC_ORIGIN: https://${EDITOR_HOSTNAME:?Set EDITOR_HOSTNAME to the editor's own hostname}
       EDITOR_OWNER_ID: ${EDITOR_OWNER_ID:?Set EDITOR_OWNER_ID to the owner's numeric GitHub user ID}
       EDITOR_GITHUB_CLIENT_ID: ${EDITOR_GITHUB_CLIENT_ID:?Set EDITOR_GITHUB_CLIENT_ID to the GitHub App client ID}
       EDITOR_GITHUB_CLIENT_SECRET_FILE: /run/secrets/editor_github_client_secret
@@ -36,9 +36,18 @@ services:
     labels:
       traefik.enable: "true"
       traefik.docker.network: traefik-net
-      traefik.http.routers.site-editor.rule: Host(`${SITE_HOST}`) && (Path(`/editor`) || PathPrefix(`/editor/`))
+      traefik.http.routers.site-editor.rule: Host(`${EDITOR_HOSTNAME}`)
       traefik.http.routers.site-editor.entrypoints: websecure
       traefik.http.routers.site-editor.tls.certresolver: letsencrypt
+      traefik.http.routers.site-editor.service: site-editor
+      # the site's own /editor/ address only redirects to the editor's origin
+      traefik.http.routers.site-editor-entry.rule: Host(`${SITE_HOST:?Set SITE_HOST to the site hostname}`) && (Path(`/editor`) || PathPrefix(`/editor/`))
+      traefik.http.routers.site-editor-entry.entrypoints: websecure
+      traefik.http.routers.site-editor-entry.tls.certresolver: letsencrypt
+      traefik.http.routers.site-editor-entry.middlewares: site-editor-entry
+      traefik.http.routers.site-editor-entry.service: site-editor
+      traefik.http.middlewares.site-editor-entry.redirectregex.regex: ^https?://[^/]+/editor.*
+      traefik.http.middlewares.site-editor-entry.redirectregex.replacement: https://${EDITOR_HOSTNAME}/editor/
       traefik.http.services.site-editor.loadbalancer.server.port: "8080"
 
 secrets:

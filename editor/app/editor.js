@@ -2,7 +2,7 @@
 /**
  * @typedef {{ title: string, description: string, lang: 'en' | 'it', slug: string, date: string, translation: string,
  *   series: string[], categories: string[], tags: string[], body: string }} Fields
- * @typedef {{ id: string, revision: number, fields: Fields, published: object | null,
+ * @typedef {{ id: string, revision: number, fields: Fields, path: string | null, published: object | null,
  *   submission: { state: string, pr?: number, prUrl?: string } | null }} Draft
  * @typedef {{ state: string, revision: number, pull?: { number: number, url: string, revision?: number },
  *   checks?: { name: string, status: string, conclusion: string | null, url: string }[],
@@ -18,8 +18,11 @@ const wide = matchMedia('(min-width: 64rem)');
 const lists = /** @type {const} */ (['series', 'categories', 'tags']);
 const lines = /** @type {const} */ (['title', 'description', 'slug', 'date', 'translation']);
 
-/** @type {{ draft: Draft | null, dirty: boolean, saving: Promise<void> | null, saveTimer?: number, previewTimer?: number, statusTimer?: number, previewStale: boolean }} */
-const state = { draft: null, dirty: false, saving: null, previewStale: true };
+/**
+ * view counts navigations: a result that arrives after the owner moved to another view is dropped.
+ * @type {{ draft: Draft | null, view: number, dirty: boolean, saving: Promise<void> | null, saveTimer?: number, previewTimer?: number, statusTimer?: number, previewStale: boolean }}
+ */
+const state = { draft: null, view: 0, dirty: false, saving: null, previewStale: true };
 
 class ApiError extends Error {
   /** @param {number} status @param {any} data */
@@ -39,10 +42,6 @@ async function api(path, { method = 'GET', body } = {}) {
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   const data = await response.json().catch(() => ({}));
-  if (response.status === 401) {
-    // the session ended: the editor page shows the sign-in again
-    location.reload();
-  }
   if (!response.ok) throw new ApiError(response.status, data);
   return data;
 }
@@ -61,9 +60,32 @@ function showError(message, action) {
 
 const clearError = () => { element('error').hidden = true; };
 
+/** @param {unknown} error @param {{ label: string, run: () => void }} [action] */
+function report(error, action) {
+  if (error instanceof ApiError && error.status === 401) sessionEnded();
+  else showError(error instanceof Error ? error.message : String(error), action);
+}
+
+/** The session ended. Unsaved text stays in the form until a new sign-in lets it save. */
+function sessionEnded() {
+  if (!state.dirty && !state.saving) {
+    // nothing to lose: the reload shows the sign-in page
+    location.reload();
+    return;
+  }
+  showError('Your session ended. Your changes are still here, but not saved. Sign in again in a new tab, then come back to save them.', {
+    label: 'Sign in in a new tab',
+    run: () => {
+      window.open('/editor/auth/login', '_blank', 'noopener');
+      showError('After you sign in, come back to this tab and save.', { label: 'Save now', run: () => void save().catch(() => {}) });
+    },
+  });
+}
+
 /** @param {string} title @param {string} text @param {string} confirmLabel @returns {Promise<boolean>} */
 function confirmAction(title, text, confirmLabel) {
   const dialog = /** @type {HTMLDialogElement} */ (element('confirm'));
+  if (dialog.open) return Promise.resolve(false);
   element('confirm-title').textContent = title;
   element('confirm-text').textContent = text;
   element('confirm-ok').textContent = confirmLabel;
@@ -72,7 +94,7 @@ function confirmAction(title, text, confirmLabel) {
   return new Promise((resolve) => dialog.addEventListener('close', () => resolve(dialog.returnValue === 'ok'), { once: true }));
 }
 
-// theme: the same stored choice as the site's own switch
+// theme: stored under the same key as the site's own switch
 const root = document.documentElement;
 const themeSelect = /** @type {HTMLSelectElement} */ (element('theme'));
 function storedTheme() {
@@ -120,11 +142,16 @@ function fillForm(draft) {
     /** @type {HTMLInputElement} */ (radio).checked = /** @type {HTMLInputElement} */ (radio).value === fields.lang;
   }
   /** @type {HTMLTextAreaElement} */ (element('body')).value = fields.body;
-  const locked = Boolean(draft.published);
-  input('slug').readOnly = locked;
-  for (const radio of form.querySelectorAll('input[name="lang"]')) /** @type {HTMLInputElement} */ (radio).disabled = locked;
+  applyLock(draft);
   /** @type {HTMLDetailsElement} */ (element('details')).open = !fields.title || !fields.slug;
   markProblems([]);
+}
+
+/** The first submission fixes the slug and language. @param {{ path: string | null }} draft */
+function applyLock(draft) {
+  const locked = Boolean(draft.path);
+  input('slug').readOnly = locked;
+  for (const radio of form.querySelectorAll('input[name="lang"]')) /** @type {HTMLInputElement} */ (radio).disabled = locked;
 }
 
 /** @param {{ field: string, message: string }[]} problems */
@@ -142,10 +169,11 @@ function setSaveState(/** @type {string} */ text) {
   element('save-state').textContent = text;
 }
 
-/** Saves the form now, waiting for any save in flight. */
+/** Saves the form now, waiting for any save in flight. Throws when the save fails; the text stays in the form. */
 async function save() {
   while (state.saving) await state.saving;
   const draft = state.draft;
+  const view = state.view;
   if (!draft || !state.dirty) return;
   window.clearTimeout(state.saveTimer);
   state.dirty = false;
@@ -153,21 +181,38 @@ async function save() {
   state.saving = (async () => {
     try {
       const result = await api(`/api/drafts/${draft.id}`, { method: 'PUT', body: { revision: draft.revision, fields: readForm() } });
-      if (state.draft?.id !== draft.id) return;
+      if (state.view !== view) return;
       state.draft = result.draft;
+      applyLock(result.draft);
       setSaveState(state.dirty ? 'Unsaved changes' : `Saved privately, version ${result.draft.revision}`);
       state.previewStale = true;
       schedulePreview(1200);
     } catch (error) {
+      if (state.view !== view) throw error;
       state.dirty = true;
       setSaveState('Not saved');
-      if (error instanceof ApiError && error.status === 409 && error.data?.draft) {
+      if (error instanceof ApiError && error.data?.locked) {
+        // the article was submitted from elsewhere: keep the text, put back the fixed slug and language
+        const { slug, lang } = error.data.locked;
+        input('slug').value = slug;
+        for (const radio of form.querySelectorAll('input[name="lang"]')) /** @type {HTMLInputElement} */ (radio).checked = /** @type {HTMLInputElement} */ (radio).value === lang;
+        applyLock({ path: 'fixed' });
+        showError(`${error.message} They are restored; your other changes save next.`);
+        state.saveTimer = window.setTimeout(saveQuietly, 0);
+      } else if (error instanceof ApiError && error.status === 409 && error.data?.draft) {
         showError(error.message, {
-          label: 'Load the latest version',
-          run: () => { state.dirty = false; state.draft = error.data.draft; fillForm(error.data.draft); setSaveState('Loaded the latest version'); schedulePreview(0); },
+          label: 'Discard mine and load the latest',
+          run: () => {
+            if (state.view !== view) return;
+            state.dirty = false;
+            state.draft = error.data.draft;
+            fillForm(error.data.draft);
+            setSaveState('Loaded the latest version');
+            schedulePreview(0);
+          },
         });
       } else {
-        showError(error instanceof Error ? error.message : String(error));
+        report(error);
       }
       throw error;
     } finally {
@@ -177,14 +222,34 @@ async function save() {
   await state.saving;
 }
 
+/** Saves the open draft before leaving it. Leaving with changes that cannot be saved needs the owner's choice. */
+async function leaveDraft() {
+  if (!state.draft) return true;
+  try {
+    while (state.dirty || state.saving) await save();
+    return true;
+  } catch {
+    const leave = await confirmAction(
+      'Leave without saving?',
+      'The latest changes to this draft could not be saved. Stay to keep them, or leave and lose them.',
+      'Leave and discard',
+    );
+    if (leave) {
+      window.clearTimeout(state.saveTimer);
+      state.dirty = false;
+    }
+    return leave;
+  }
+}
+
 const saveQuietly = () => save().catch(() => {});
 
 let titleSlug = '';
 form.addEventListener('input', (event) => {
   if (!state.draft) return;
   const target = /** @type {HTMLInputElement} */ (event.target);
-  // the slug follows the title until it is edited by hand
-  if (target.id === 'title' && !state.draft.published) {
+  // the slug follows the title until it is edited by hand or fixed by a submission
+  if (target.id === 'title' && !state.draft.path) {
     const slug = input('slug');
     if (!slug.value || slug.value === titleSlug) slug.value = slugify(target.value);
     titleSlug = slugify(target.value);
@@ -309,18 +374,20 @@ function showStatus(status) {
 
 async function refreshStatus() {
   const draft = state.draft;
+  const view = state.view;
   if (!draft) return;
   try {
     const status = await api(`/api/drafts/${draft.id}/status`);
-    if (state.draft?.id === draft.id) showStatus(status);
+    if (state.view === view) showStatus(status);
   } catch (error) {
-    showError(error instanceof Error ? error.message : String(error));
+    if (state.view === view) report(error);
   }
 }
 element('refresh-status').addEventListener('click', refreshStatus);
 
 element('publish').addEventListener('click', async () => {
   const button = /** @type {HTMLButtonElement} */ (element('publish'));
+  const view = state.view;
   if (!state.draft) return;
   clearError();
   try {
@@ -328,51 +395,62 @@ element('publish').addEventListener('click', async () => {
   } catch {
     return;
   }
-  const { fields } = /** @type {Draft} */ (state.draft);
+  const draft = state.draft;
+  if (state.view !== view || !draft) return;
   const confirmed = await confirmAction(
     'Publish this article?',
-    `"${fields.title || 'Untitled'}" goes to a pull request against main. GitHub merges it after the checks pass, and the site updates after the release.`,
+    `"${draft.fields.title || 'Untitled'}" goes to a pull request against main. GitHub merges it after the checks pass, and the site updates after the release.`,
     'Publish',
   );
-  if (!confirmed || !state.draft) return;
+  if (!confirmed || state.view !== view) return;
   button.disabled = true;
   element('publish-state').textContent = 'Submitting...';
   try {
-    showStatus(await api(`/api/drafts/${state.draft.id}/publish`, { method: 'POST', body: { revision: state.draft.revision } }));
+    const status = await api(`/api/drafts/${draft.id}/publish`, { method: 'POST', body: { revision: draft.revision } });
+    if (state.view !== view) return;
+    showStatus(status);
     markProblems([]);
-    const { draft } = await api(`/api/drafts/${state.draft.id}`);
-    state.draft = draft;
+    const { draft: latest } = await api(`/api/drafts/${draft.id}`);
+    if (state.view !== view || !state.draft) return;
+    // publishing changes only the submission records: keep the content and version the form has now
+    state.draft = { ...state.draft, path: latest.path, submission: latest.submission, published: latest.published };
+    applyLock(state.draft);
   } catch (error) {
+    if (state.view !== view) return;
     if (error instanceof ApiError && error.data?.problems) markProblems(error.data.problems);
     element('publish-state').textContent = '';
-    showError(error instanceof Error ? error.message : String(error));
-    refreshStatus();
+    report(error);
+    if (!(error instanceof ApiError && error.status === 401)) refreshStatus();
   } finally {
     button.disabled = false;
   }
 });
 
 element('delete').addEventListener('click', async () => {
-  if (!state.draft) return;
+  const draft = state.draft;
+  const view = state.view;
+  if (!draft) return;
   const confirmed = await confirmAction('Delete this draft?', 'The private draft is removed. Published articles stay on the site.', 'Delete draft');
-  if (!confirmed || !state.draft) return;
+  if (!confirmed || state.view !== view || !state.draft) return;
   try {
-    await api(`/api/drafts/${state.draft.id}`, { method: 'DELETE', body: { revision: state.draft.revision } });
+    await api(`/api/drafts/${draft.id}`, { method: 'DELETE', body: { revision: state.draft.revision } });
+    if (state.view !== view) return;
     state.draft = null;
     state.dirty = false;
     location.hash = '#/';
   } catch (error) {
-    showError(error instanceof Error ? error.message : String(error));
+    if (state.view === view) report(error);
   }
 });
 
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 
-async function showList() {
-  element('draft-view').hidden = true;
+/** @param {number} view */
+async function showList(view) {
   element('list-view').hidden = false;
   document.title = 'Drafts | Site editor';
   const { drafts } = await api('/api/drafts');
+  if (state.view !== view) return;
   element('list-empty').hidden = drafts.length > 0;
   element('drafts').replaceChildren(...drafts.map((/** @type {any} */ draft) => {
     const item = document.createElement('li');
@@ -389,10 +467,10 @@ async function showList() {
   }));
 }
 
-/** @param {string} id */
-async function showDraft(id) {
-  element('list-view').hidden = true;
+/** @param {string} id @param {number} view */
+async function showDraft(id, view) {
   const { draft } = await api(`/api/drafts/${encodeURIComponent(id)}`);
+  if (state.view !== view) return;
   state.draft = draft;
   state.dirty = false;
   state.previewStale = true;
@@ -409,19 +487,28 @@ async function showDraft(id) {
   refreshStatus();
 }
 
+let shownHash = '';
 async function route() {
+  const target = location.hash;
+  if (!(await leaveDraft())) {
+    // the owner stays with the unsaved text
+    history.replaceState(null, '', shownHash || '#/');
+    return;
+  }
+  if (location.hash !== target) return;
+  shownHash = target;
   clearError();
   window.clearTimeout(state.statusTimer);
-  await saveQuietly();
-  const match = /^#\/drafts\/([0-9a-f]{16})$/.exec(location.hash);
+  const view = ++state.view;
+  state.draft = null;
+  element('draft-view').hidden = true;
+  element('list-view').hidden = true;
+  const match = /^#\/drafts\/([0-9a-f]{16})$/.exec(target);
   try {
-    if (match) await showDraft(match[1]);
-    else {
-      state.draft = null;
-      await showList();
-    }
+    if (match) await showDraft(match[1], view);
+    else await showList(view);
   } catch (error) {
-    showError(error instanceof Error ? error.message : String(error), { label: 'Back to drafts', run: () => { location.hash = '#/'; } });
+    if (state.view === view) report(error, { label: 'Back to drafts', run: () => { location.hash = '#/'; } });
   }
 }
 window.addEventListener('hashchange', route);
@@ -431,12 +518,12 @@ element('new-draft').addEventListener('click', async () => {
     const { draft } = await api('/api/drafts', { method: 'POST' });
     location.hash = `#/drafts/${draft.id}`;
   } catch (error) {
-    showError(error instanceof Error ? error.message : String(error));
+    report(error);
   }
 });
 
 element('sign-out').addEventListener('click', async () => {
-  await saveQuietly();
+  if (!(await leaveDraft())) return;
   await api('/auth/logout', { method: 'POST' }).catch(() => {});
   location.assign('/editor/');
 });

@@ -3,6 +3,7 @@ import { readdir, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import { articleFile } from '../server/article.js';
+import { loadConfig } from '../server/config.js';
 import { assertEditorBranch } from '../server/github.js';
 import { childEnv } from '../server/preview.js';
 import { article, other, owner, startEditor } from './harness.js';
@@ -100,7 +101,28 @@ describe('access', () => {
 
     const out = await client.fetch('/editor/auth/logout', { method: 'POST' });
     assert.equal(out.status, 200);
+    assert.equal(out.headers.get('clear-site-data'), null, 'cookies of other sites under the domain stay');
+    assert.deepEqual(out.headers.getSetCookie().map((line) => line.split('=')[0]).sort(), ['__Host-editor-login', '__Host-editor-session']);
     assert.equal((await client.fetch('/editor/api/drafts')).status, 401);
+  });
+
+  test('answers only on its own origin', async () => {
+    const client = editor.client();
+    assert.equal((await client.fetch('/editor/', { headers: { Host: 'site.test' } })).status, 421);
+    assert.equal((await client.fetch('/editor/auth/login', { headers: { Host: 'site.test' } })).status, 421);
+    assert.equal((await client.fetch('/healthz', { headers: { Host: '127.0.0.1:8080' } })).status, 200);
+    const root = await client.fetch('/');
+    assert.equal(root.status, 308);
+    assert.equal(root.headers.get('location'), '/editor/');
+
+    const env = {
+      EDITOR_OWNER_ID: '1', EDITOR_GITHUB_CLIENT_ID: 'Iv1.test', EDITOR_DATA_DIR: '/tmp/x',
+      EDITOR_GITHUB_CLIENT_SECRET_FILE: join(editor.folder, 'client-secret'),
+    };
+    for (const origin of ['https://site.test/editor', 'https://site.test/?a=1', 'http://site.test', 'https://user@site.test']) {
+      assert.throws(() => loadConfig({ ...env, EDITOR_PUBLIC_ORIGIN: origin }), /EDITOR_PUBLIC_ORIGIN/, origin);
+    }
+    assert.equal(loadConfig({ ...env, EDITOR_PUBLIC_ORIGIN: 'https://editor.site.test/' }).origin, 'https://editor.site.test');
   });
 
   test('requests from other sites are refused', async () => {
@@ -174,6 +196,11 @@ describe('drafts', () => {
 });
 
 describe('publishing', () => {
+  /** @param {import('./harness.js').Client} client @param {{ id: string, revision: number }} draft */
+  const publish = (client, draft) => client.json(`/editor/api/drafts/${draft.id}/publish`, { method: 'POST', body: { revision: draft.revision } });
+  /** @param {import('./harness.js').Client} client @param {{ id: string, revision: number }} draft @param {Partial<import('../server/article.js').Fields>} fields */
+  const edit = (client, draft, fields) => client.json(`/editor/api/drafts/${draft.id}`, { method: 'PUT', body: { revision: draft.revision, fields: article(fields) } });
+
   test('commits to an editor branch, opens a pull request and schedules the merge', async () => {
     const { github } = editor;
     const client = editor.client();
@@ -182,7 +209,7 @@ describe('publishing', () => {
     const branch = `editor/${draft.id}-1`;
     const path = 'content/posts/folding-lists-safely.en.md';
 
-    const first = await client.json(`/editor/api/drafts/${draft.id}/publish`, { method: 'POST', body: { revision: draft.revision } });
+    const first = await publish(client, draft);
     assert.equal(first.status, 200, JSON.stringify(first.data));
     assert.equal(first.data.state, 'checks-pending');
     assert.equal(github.file(branch, path), articleFile(article()).content);
@@ -191,37 +218,37 @@ describe('publishing', () => {
     assert.equal(pr.base.ref, 'main');
     assert.equal(pr.head.ref, branch);
     assert.equal(pr.title, article().title);
-    assert.ok(pr.auto_merge, 'auto-merge waits for the required checks');
+    assert.equal(pr.auto_merge?.head, github.refs.get(branch), 'auto-merge is bound to the head the editor checked');
     assert.ok(github.writes.every(({ path: url }) => !/heads\/main$/.test(url)));
 
     // a retry changes nothing
     const writes = github.writes.length;
-    const retry = await client.json(`/editor/api/drafts/${draft.id}/publish`, { method: 'POST', body: { revision: draft.revision } });
+    const retry = await publish(client, draft);
     assert.equal(retry.status, 200);
     assert.equal(retry.data.pull.number, first.data.pull.number);
     assert.equal(github.writes.length, writes);
     assert.equal(github.pulls.size, 1);
 
     // an edit adds one commit to the same pull request
-    const edited = await client.json(`/editor/api/drafts/${draft.id}`, {
-      method: 'PUT', body: { revision: draft.revision, fields: article({ body: 'Updated text.' }) },
-    });
+    const edited = await edit(client, draft, { body: 'Updated text.' });
     const head = github.refs.get(branch);
-    const second = await client.json(`/editor/api/drafts/${draft.id}/publish`, { method: 'POST', body: { revision: edited.data.draft.revision } });
+    const second = await publish(client, edited.data.draft);
     assert.equal(second.data.pull.number, first.data.pull.number);
     assert.deepEqual(github.commits.get(/** @type {string} */ (github.refs.get(branch)))?.parents, [head]);
     assert.match(/** @type {string} */ (github.file(branch, path)), /Updated text\./);
 
     // stale revisions are refused
-    const stale = await client.json(`/editor/api/drafts/${draft.id}/publish`, { method: 'POST', body: { revision: draft.revision } });
-    assert.equal(stale.status, 409);
+    assert.equal((await publish(client, draft)).status, 409);
 
-    // check results reach the status
+    // only the required job decides the state; its latest run counts
     const sha = /** @type {string} */ (github.refs.get(branch));
-    github.checks.set(sha, [{ name: 'Verify site', status: 'completed', conclusion: 'failure', html_url: 'https://github.test/run/1' }]);
+    github.check(sha, 'Verify site', 'completed', 'failure');
+    github.check(sha, 'GitGuardian Security Checks', 'completed', 'success', 'gitguardian');
     const failed = await client.json(`/editor/api/drafts/${draft.id}/status`);
     assert.equal(failed.data.state, 'checks-failed');
-    assert.deepEqual(failed.data.checks, [{ name: 'Verify site', status: 'completed', conclusion: 'failure', url: 'https://github.test/run/1' }]);
+    assert.equal(failed.data.checks.length, 2);
+    github.check(sha, 'Verify site', 'in_progress');
+    assert.equal((await client.json(`/editor/api/drafts/${draft.id}/status`)).data.state, 'checks-pending');
 
     // the draft cannot be deleted while its pull request is open
     const blocked = await client.json(`/editor/api/drafts/${draft.id}`, { method: 'DELETE', body: { revision: edited.data.draft.revision } });
@@ -230,68 +257,181 @@ describe('publishing', () => {
     // a branch behind strict protection is updated on the next publish
     github.advanceMain();
     assert.equal((await client.json(`/editor/api/drafts/${draft.id}/status`)).data.state, 'behind');
-    await client.json(`/editor/api/drafts/${draft.id}/publish`, { method: 'POST', body: { revision: edited.data.draft.revision } });
+    await publish(client, edited.data.draft);
     assert.ok(github.writes.some(({ path: url }) => url.endsWith(`/pulls/${first.data.pull.number}/update-branch`)));
 
-    // GitHub merges after the checks pass; the status follows the release
+    // GitHub merges after the checks pass; the status follows the publish job only
     github.merge(first.data.pull.number);
     const mergeCommit = /** @type {string} */ (github.refs.get('main'));
-    github.checks.set(mergeCommit, [{ name: 'publish', status: 'in_progress', conclusion: null, html_url: 'https://github.test/run/2' }]);
+    github.check(mergeCommit, 'GitGuardian Security Checks', 'completed', 'success', 'gitguardian');
+    github.check(mergeCommit, 'publish', 'completed', 'success', 'another-app');
     const merged = await client.json(`/editor/api/drafts/${draft.id}/status`);
     assert.equal(merged.data.state, 'merged');
-    assert.equal(merged.data.release, 'pending');
+    assert.equal(merged.data.release, 'pending', 'other checks do not make the release ready');
+    github.check(mergeCommit, 'publish', 'completed', 'success');
+    assert.equal((await client.json(`/editor/api/drafts/${draft.id}/status`)).data.release, 'passed');
     const stored = (await client.json(`/editor/api/drafts/${draft.id}`)).data.draft;
-    assert.equal(stored.published.path, path);
+    assert.equal(stored.path, path);
 
-    // after publication the address is fixed, and the next publish starts a new branch
-    const moved = await client.json(`/editor/api/drafts/${draft.id}`, {
-      method: 'PUT', body: { revision: stored.revision, fields: article({ slug: 'another-slug', body: 'Updated text.' }) },
-    });
-    assert.equal(moved.status, 409);
-    const fixed = await client.json(`/editor/api/drafts/${draft.id}`, {
-      method: 'PUT', body: { revision: stored.revision, fields: article({ body: 'Third version.' }) },
-    });
-    const next = await client.json(`/editor/api/drafts/${draft.id}/publish`, { method: 'POST', body: { revision: fixed.data.draft.revision } });
+    // publishing again without changes reports the merge instead of opening an empty pull request
+    const unchanged = await publish(client, stored);
+    assert.equal(unchanged.status, 200, JSON.stringify(unchanged.data));
+    assert.equal(unchanged.data.state, 'merged');
+    assert.equal(github.pulls.size, 1);
+    assert.equal(github.refs.has(`editor/${draft.id}-2`), false);
+
+    // a later edit starts a new branch for the same file
+    const fixed = await edit(client, stored, { body: 'Third version.' });
+    const next = await publish(client, fixed.data.draft);
     assert.equal(next.status, 200, JSON.stringify(next.data));
     assert.notEqual(next.data.pull.number, first.data.pull.number);
     assert.equal(github.pulls.get(next.data.pull.number).head.ref, `editor/${draft.id}-2`);
   });
 
-  test('merges directly only when GitHub reports every check passed', async () => {
+  test('a merge the editor has not seen yet keeps the article on its file', async () => {
+    const { github } = editor;
+    const client = editor.client();
+    await client.signIn(owner.login);
+    const draft = await newDraft(client, article({ slug: 'unseen-merge', title: 'Unseen merge' }));
+    const path = 'content/posts/unseen-merge.en.md';
+    const first = await publish(client, draft);
+    // GitHub merges while nobody looks at the status
+    github.merge(first.data.pull.number);
+
+    // the slug and language stay fixed, so an existing article cannot become the target
+    for (const fields of [{ slug: 'existing' }, { lang: /** @type {const} */ ('it') }]) {
+      const moved = await edit(client, draft, { slug: 'unseen-merge', title: 'Unseen merge', ...fields });
+      assert.equal(moved.status, 409);
+      assert.deepEqual(moved.data.locked, { slug: 'unseen-merge', lang: 'en' });
+    }
+    const edited = await edit(client, draft, { slug: 'unseen-merge', title: 'Unseen merge', body: 'Second version.' });
+    assert.equal(edited.status, 200);
+    const second = await publish(client, edited.data.draft);
+    assert.equal(second.status, 200, JSON.stringify(second.data));
+    const pr = github.pulls.get(second.data.pull.number);
+    assert.equal(pr.head.ref, `editor/${draft.id}-2`);
+    const tree = github.writes.filter(({ path: url }) => url.endsWith('/git/trees')).at(-1);
+    assert.deepEqual(tree?.body.tree.map((/** @type {{ path: string }} */ entry) => entry.path), [path], 'the commit writes only this article');
+    github.merge(pr.number);
+    assert.equal(github.file('main', github.existing), 'existing', 'the existing article is untouched');
+    assert.match(/** @type {string} */ (github.file('main', path)), /Second version\./);
+  });
+
+  test('two drafts with one slug: the second cannot replace the first', async () => {
+    const { github } = editor;
+    const client = editor.client();
+    await client.signIn(owner.login);
+    const fields = article({ slug: 'shared-slug', title: 'First' });
+    const a = await newDraft(client, fields);
+    const b = await newDraft(client, { ...fields, title: 'Second', body: 'Another text.' });
+    const fromA = await publish(client, a);
+    const fromB = await publish(client, b);
+    assert.equal(fromB.status, 200, 'both are new while neither is merged');
+    github.merge(fromA.data.pull.number);
+
+    const bBranch = `editor/${b.id}-1`;
+    const head = github.refs.get(bBranch);
+    const again = await publish(client, b);
+    assert.equal(again.status, 409);
+    assert.match(again.data.error, /from another change/);
+    assert.equal(github.refs.get(bBranch), head, 'nothing was written');
+    assert.equal(github.pulls.get(fromB.data.pull.number).auto_merge?.head, head);
+    assert.match(/** @type {string} */ (github.file('main', 'content/posts/shared-slug.en.md')), /title: "First"/);
+  });
+
+  test('merges directly only when the required job passed on the unmoved head', async () => {
     const { github } = editor;
     const client = editor.client();
     await client.signIn(owner.login);
     const draft = await newDraft(client, article({ slug: 'already-checked', title: 'Already checked' }));
-    const published = await client.json(`/editor/api/drafts/${draft.id}/publish`, { method: 'POST', body: { revision: draft.revision } });
+    const published = await publish(client, draft);
     const number = published.data.pull.number;
-    // simulate a lost auto-merge request: the checks pass before the retry
+    const sha = /** @type {string} */ (github.refs.get(`editor/${draft.id}-1`));
+    // simulate a lost auto-merge request: checks finish before the retry, so GitHub refuses auto-merge
     github.pulls.get(number).auto_merge = null;
-    github.checks.set(/** @type {string} */ (github.refs.get(`editor/${draft.id}-1`)), [
-      { name: 'Verify site', status: 'completed', conclusion: 'success', html_url: 'https://github.test/run/3' },
-    ]);
-    const retry = await client.json(`/editor/api/drafts/${draft.id}/publish`, { method: 'POST', body: { revision: draft.revision } });
+
+    // success from other apps or names is not the required job
+    github.check(sha, 'GitGuardian Security Checks', 'completed', 'success', 'gitguardian');
+    github.check(sha, 'Verify site', 'completed', 'success', 'another-app');
+    const unrelated = await publish(client, draft);
+    assert.equal(unrelated.status, 200);
+    assert.equal(github.pulls.get(number).merged, false);
+    assert.match(unrelated.data.warning, /did not schedule the merge/);
+    assert.equal(unrelated.data.state, 'checks-pending');
+
+    // a head that moves between the check and the merge is not merged
+    github.check(sha, 'Verify site', 'completed', 'success');
+    github.beforeAutoMerge = () => { github.beforeAutoMerge = undefined; github.push(`editor/${draft.id}-1`, { 'README.md': 'changed' }); };
+    const moved = await publish(client, draft);
+    assert.equal(moved.status, 200);
+    assert.match(moved.data.warning, /did not schedule the merge/);
+    assert.equal(github.pulls.get(number).merged, false);
+    // the foreign commit now blocks any further publish of this pull request
+    assert.equal((await publish(client, draft)).status, 409);
+  });
+
+  test('merges directly when the required job passed', async () => {
+    const { github } = editor;
+    const client = editor.client();
+    await client.signIn(owner.login);
+    const draft = await newDraft(client, article({ slug: 'passed-checks', title: 'Passed checks' }));
+    const published = await publish(client, draft);
+    const number = published.data.pull.number;
+    github.pulls.get(number).auto_merge = null;
+    github.check(/** @type {string} */ (github.refs.get(`editor/${draft.id}-1`)), 'Verify site', 'completed', 'success');
+    const retry = await publish(client, draft);
     assert.equal(retry.status, 200, JSON.stringify(retry.data));
     assert.equal(github.pulls.get(number).merged, true);
     assert.equal(retry.data.state, 'merged');
   });
 
-  test('refuses a slug that another post already uses, without writing', async () => {
+  test('refuses a pull request that someone retargeted or extended', async () => {
+    const { github } = editor;
+    const client = editor.client();
+    await client.signIn(owner.login);
+
+    const draft = await newDraft(client, article({ slug: 'retargeted', title: 'Retargeted' }));
+    const number = (await publish(client, draft)).data.pull.number;
+    github.pulls.get(number).base.ref = 'release';
+    const publishing = await publish(client, draft);
+    assert.equal(publishing.status, 409);
+    assert.match(publishing.data.error, /no longer merges/);
+    // merged into another branch, it published nothing
+    Object.assign(github.pulls.get(number), { state: 'closed', merged: true, merged_at: new Date().toISOString(), merge_commit_sha: 'f'.repeat(40) });
+    assert.equal((await client.json(`/editor/api/drafts/${draft.id}/status`)).data.state, 'closed');
+    assert.equal((await client.json(`/editor/api/drafts/${draft.id}`)).data.draft.published, null);
+
+    const extended = await newDraft(client, article({ slug: 'extended', title: 'Extended' }));
+    const pr = (await publish(client, extended)).data.pull.number;
+    assert.ok(github.pulls.get(pr).auto_merge);
+    github.push(`editor/${extended.id}-1`, { '.github/workflows/verify-site.yaml': 'on: push' });
+    const refused = await publish(client, extended);
+    assert.equal(refused.status, 409);
+    assert.match(refused.data.error, /changes more than this article/);
+    assert.equal(github.pulls.get(pr).auto_merge, null, 'auto-merge is turned off');
+  });
+
+  test('refuses a slug that another post already uses, without writing, and lets the slug change', async () => {
     const { github } = editor;
     const client = editor.client();
     await client.signIn(owner.login);
     const draft = await newDraft(client, article({ slug: 'existing' }));
     const before = github.writes.length;
-    const response = await client.json(`/editor/api/drafts/${draft.id}/publish`, { method: 'POST', body: { revision: draft.revision } });
+    const response = await publish(client, draft);
     assert.equal(response.status, 409);
     assert.match(response.data.error, /already exists/);
     assert.equal(github.writes.length, before);
+
+    const renamed = await edit(client, draft, { slug: 'not-existing' });
+    assert.equal(renamed.status, 200, 'a refused publish does not fix the slug');
+    assert.equal((await publish(client, renamed.data.draft)).status, 200);
   });
 
   test('refuses an incomplete article', async () => {
     const client = editor.client();
     await client.signIn(owner.login);
     const draft = await newDraft(client, article({ title: '', slug: 'bad slug', body: '' }));
-    const response = await client.json(`/editor/api/drafts/${draft.id}/publish`, { method: 'POST', body: { revision: draft.revision } });
+    const response = await publish(client, draft);
     assert.equal(response.status, 422);
     assert.deepEqual(response.data.problems.map((/** @type {{ field: string }} */ problem) => problem.field), ['title', 'slug', 'body']);
   });

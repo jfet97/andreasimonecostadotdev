@@ -4,12 +4,14 @@ import { join } from 'node:path';
 
 /**
  * @typedef {object} Config
- * @property {string} origin public origin of the site, such as https://example.com
+ * @property {string} origin public origin of the editor, such as https://editor.example.com
  * @property {number} ownerId immutable numeric ID of the only GitHub account allowed to sign in
  * @property {string} clientId GitHub App client ID
  * @property {string} clientSecret GitHub App client secret
  * @property {string} repository owner/name of the site repository
  * @property {string} baseBranch protected branch that pull requests target
+ * @property {string} requiredCheck GitHub Actions job that must pass before a pull request merges
+ * @property {string} releaseCheck GitHub Actions job that publishes the site after a merge
  * @property {string} dataDir private folder for drafts
  * @property {string} tmpDir folder for preview builds
  * @property {string} githubUrl GitHub web origin, for OAuth
@@ -30,10 +32,13 @@ export function loadConfig(env = process.env) {
   };
   /** @param {string} name @param {string} fallback */
   const origin = (name, fallback) => {
-    const url = new URL(env[name]?.trim() || fallback);
+    const value = env[name]?.trim() || fallback;
+    const url = new URL(value);
     if (url.protocol !== 'https:' && !(url.protocol === 'http:' && local.has(url.hostname))) {
       throw new Error(`${name} must use HTTPS.`);
     }
+    // an origin only: the editor compares it with each request's host
+    if (value.replace(/\/$/, '') !== url.origin) throw new Error(`${name} must be an origin only, such as https://editor.example.com.`);
     return url.origin;
   };
 
@@ -55,6 +60,8 @@ export function loadConfig(env = process.env) {
     clientSecret,
     repository,
     baseBranch,
+    requiredCheck: env.EDITOR_REQUIRED_CHECK?.trim() || 'Verify site',
+    releaseCheck: env.EDITOR_RELEASE_CHECK?.trim() || 'publish',
     dataDir: required('EDITOR_DATA_DIR'),
     tmpDir: env.EDITOR_TMP_DIR?.trim() || join(tmpdir(), 'site-editor'),
     githubUrl: origin('EDITOR_GITHUB_URL', 'https://github.com'),

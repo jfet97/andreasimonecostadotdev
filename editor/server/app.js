@@ -35,7 +35,7 @@ const previewCsp = [
 ].join('; ');
 
 // the only routes that another site may link to
-const entryPages = new Set(['/editor', '/editor/', '/editor/auth/login', '/editor/auth/callback']);
+const entryPages = new Set(['/', '/editor', '/editor/', '/editor/auth/login', '/editor/auth/callback']);
 
 const signInStyle = `
   :root { color-scheme: light dark; --paper: light-dark(#f8f6f1, #17181a); --ink: light-dark(#23241f, #f3efe7); --accent: light-dark(#533fa1, #c9b8ff); --on-accent: light-dark(#fff, #21183f); }
@@ -96,7 +96,11 @@ export async function createEditor(config) {
   const previewer = new Previewer(config.tmpDir);
   await Promise.all([store.init(), previewer.init()]);
   const auth = new Auth(config);
-  const publisher = new Publisher({ store, repository: config.repository, baseBranch: config.baseBranch, apiUrl: config.apiUrl });
+  const publisher = new Publisher({
+    store, repository: config.repository, baseBranch: config.baseBranch, apiUrl: config.apiUrl,
+    requiredCheck: config.requiredCheck, releaseCheck: config.releaseCheck,
+  });
+  const host = new URL(config.origin).host;
 
   /** @param {Request} req @param {Response} res */
   async function route(req, res) {
@@ -105,6 +109,8 @@ export async function createEditor(config) {
     const method = req.method ?? 'GET';
 
     if (path === '/healthz' && method === 'GET') return send(res, 200, { 'Content-Type': 'text/plain' }, 'ok\n');
+    // the editor answers only on its own origin, where its cookies and checks apply
+    if (req.headers.host !== host) throw new HttpError(421, 'This host does not serve the editor.');
 
     // resource isolation: other sites may only navigate to the entry pages
     const site = req.headers['sec-fetch-site'];
@@ -117,7 +123,7 @@ export async function createEditor(config) {
     const jar = cookies(req);
     const session = auth.session(jar.get(sessionCookie));
 
-    if (path === '/editor' && method === 'GET') return send(res, 308, { Location: '/editor/' });
+    if ((path === '/' || path === '/editor') && method === 'GET') return send(res, 308, { Location: '/editor/' });
     if (path === '/editor/' && method === 'GET') {
       if (session) return send(res, 200, { 'Content-Type': 'text/html; charset=utf-8', 'Content-Security-Policy': documentCsp() }, shell);
       return sendSignIn(res, 200, "Sign in with the site owner's GitHub account to write and publish articles.");
@@ -149,9 +155,9 @@ export async function createEditor(config) {
     if (path === '/editor/auth/logout' && method === 'POST') {
       const ended = auth.end(jar.get(sessionCookie));
       if (ended) await auth.revoke(ended.token);
+      // only the editor's own cookies: other sites under the same domain keep theirs
       return sendJson(res, 200, { ok: true }, {
-        'Set-Cookie': cookie(sessionCookie, '', { maxAge: 0, sameSite: 'Strict' }),
-        'Clear-Site-Data': '"cookies"',
+        'Set-Cookie': [cookie(sessionCookie, '', { maxAge: 0, sameSite: 'Strict' }), cookie(loginCookie, '', { maxAge: 0, sameSite: 'Lax' })],
       });
     }
 

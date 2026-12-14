@@ -31,8 +31,9 @@ export async function startGitHub({ clientId, clientSecret, repository, users })
   const refs = new Map();
   /** @type {Map<number, any>} */
   const pulls = new Map();
-  /** @type {Map<string, { name: string, status: string, conclusion: string | null, html_url: string }[]>} */
+  /** @type {Map<string, import('../server/github.js').CheckRun[]>} */
   const checks = new Map();
+  let nextRun = 1;
 
   // the base branch starts with one existing post
   const files = new Map();
@@ -62,6 +63,26 @@ export async function startGitHub({ clientId, clientSecret, repository, users })
   function isAncestor(ancestor, commit) {
     if (ancestor === commit) return true;
     return (commits.get(commit)?.parents ?? []).some((parent) => isAncestor(ancestor, parent));
+  }
+
+  /** the files that differ between the merge base of base and head, and head, as GitHub's compare lists them */
+  function compare(/** @type {string} */ base, /** @type {string} */ head) {
+    const queue = [head];
+    let mergeBase = '';
+    while (queue.length && !mergeBase) {
+      const commit = /** @type {string} */ (queue.shift());
+      if (isAncestor(commit, base)) mergeBase = commit;
+      else queue.push(...(commits.get(commit)?.parents ?? []));
+    }
+    const before = trees.get(commits.get(mergeBase)?.tree ?? '') ?? new Map();
+    const after = trees.get(commits.get(head)?.tree ?? '') ?? new Map();
+    const files = [];
+    for (const [filename, id] of after) {
+      if (!before.has(filename)) files.push({ filename, status: 'added', sha: id });
+      else if (before.get(filename) !== id) files.push({ filename, status: 'modified', sha: id });
+    }
+    for (const [filename, id] of before) if (!after.has(filename)) files.push({ filename, status: 'removed', sha: id });
+    return files;
   }
 
   /** @param {import('node:http').IncomingMessage} req */
@@ -125,8 +146,15 @@ export async function startGitHub({ clientId, clientSecret, repository, users })
         const id = data.variables.id;
         const pr = [...pulls.values()].find((candidate) => candidate.node_id === id);
         if (!pr) return json(200, { errors: [{ message: 'Could not resolve to a node' }] });
-        if (pullView(pr.number).mergeable_state === 'clean') return json(200, { errors: [{ message: 'Pull request is in clean status' }] });
-        pr.auto_merge = { merge_method: 'squash' };
+        if (data.query.includes('disablePullRequestAutoMerge')) {
+          pr.auto_merge = null;
+          return json(200, { data: { disablePullRequestAutoMerge: { clientMutationId: null } } });
+        }
+        stub.beforeAutoMerge?.(pr.number);
+        const view = pullView(pr.number);
+        if (data.variables.head !== view.head.sha) return json(200, { errors: [{ message: 'Head sha does not match the expected head' }] });
+        if (view.mergeable_state === 'clean') return json(200, { errors: [{ message: 'Pull request is in clean status' }] });
+        pr.auto_merge = { merge_method: 'squash', head: data.variables.head };
         return json(200, { data: { enablePullRequestAutoMerge: { clientMutationId: null } } });
       }
       if (!url.pathname.startsWith(prefix)) return json(404, { message: 'Not Found' });
@@ -186,6 +214,9 @@ export async function startGitHub({ clientId, clientSecret, repository, users })
           pr.state === 'open' && `${repository.split('/')[0]}:${pr.head.ref}` === head && pr.base.ref === url.searchParams.get('base')));
       }
       if (path === 'pulls' && method === 'POST') {
+        if (isAncestor(refs.get(data.head) ?? '', refs.get(data.base) ?? '')) {
+          return json(422, { message: `No commits between ${data.base} and ${data.head}` });
+        }
         const number = nextPull++;
         pulls.set(number, {
           number, node_id: `PR_${number}`, html_url: `https://github.test/${repository}/pull/${number}`, state: 'open', merged: false,
@@ -213,7 +244,11 @@ export async function startGitHub({ clientId, clientSecret, repository, users })
         return json(202, { message: 'Updating pull request branch.' });
       }
       if ((match = /^pulls\/(\d+)\/merge$/.exec(path)) && method === 'PUT') {
-        return json(200, stub.merge(Number(match[1]), data.sha));
+        if (data.sha !== pullView(Number(match[1])).head.sha) return json(409, { message: 'Head branch was modified' });
+        return json(200, stub.merge(Number(match[1])));
+      }
+      if ((match = /^compare\/([^.]+)\.\.\.([0-9a-f]+)$/.exec(path)) && method === 'GET') {
+        return json(200, { files: compare(refs.get(match[1]) ?? match[1], match[2]) });
       }
       if ((match = /^commits\/([0-9a-f]+)\/check-runs$/.exec(path)) && method === 'GET') {
         const runs = checks.get(match[1]) ?? [];
@@ -234,22 +269,48 @@ export async function startGitHub({ clientId, clientSecret, repository, users })
     defaultLogin: undefined,
     /** @type {unknown[]} */
     errors: [],
+    /** @type {((number: number) => void) | undefined} runs before GitHub enables auto-merge */
+    beforeAutoMerge: undefined,
     revoked, writes, refs, pulls, checks, blobs, commits, trees, existing,
     /** @param {string} branch @param {string} path */
     file(branch, path) {
       const id = trees.get(commits.get(refs.get(branch) ?? '')?.tree ?? '')?.get(path);
       return id === undefined ? undefined : blobs.get(id);
     },
-    /** @param {number} number @param {string} [expected] squash-merges the pull request into main */
-    merge(number, expected) {
+    /** @param {number} number squash-merges the pull request into main */
+    merge(number) {
       const pr = pullView(number);
-      if (expected && expected !== pr.head.sha) throw new Error('Head changed');
       const tree = commits.get(pr.head.sha)?.tree ?? '';
       const id = sha();
       commits.set(id, { tree, parents: [refs.get('main') ?? ''], message: pr.title });
       refs.set('main', id);
       Object.assign(pulls.get(number), { head: pr.head, state: 'closed', merged: true, merged_at: new Date().toISOString(), merge_commit_sha: id });
       return { merged: true, sha: id };
+    },
+    /**
+     * Adds a check run to a commit, by default from GitHub Actions.
+     * @param {string} commit @param {string} name @param {string} status @param {string | null} [conclusion] @param {string} [app]
+     */
+    check(commit, name, status, conclusion = null, app = 'github-actions') {
+      const id = nextRun++;
+      const run = { id, name, status, conclusion, html_url: `https://github.test/run/${id}`, app: { slug: app } };
+      checks.set(commit, [...(checks.get(commit) ?? []), run]);
+      return run;
+    },
+    /** pushes a commit that someone else made to a branch @param {string} branch @param {Record<string, string>} files */
+    push(branch, files) {
+      const head = refs.get(branch) ?? '';
+      const tree = new Map(trees.get(commits.get(head)?.tree ?? ''));
+      for (const [path, content] of Object.entries(files)) {
+        blobs.set(blob(content), content);
+        tree.set(path, blob(content));
+      }
+      const treeId = sha();
+      trees.set(treeId, tree);
+      const id = sha();
+      commits.set(id, { tree: treeId, parents: [head], message: 'Foreign change' });
+      refs.set(branch, id);
+      return id;
     },
     /** advances main with an unrelated commit, so open branches fall behind */
     advanceMain() {

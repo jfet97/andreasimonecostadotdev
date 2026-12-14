@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { fixedPathMessage } from './drafts.js';
 import { HttpError } from './http.js';
 
 export class GitHubError extends Error {
@@ -16,6 +17,8 @@ export function assertEditorBranch(/** @type {string} */ branch) {
   if (!branchPattern.test(branch)) throw new Error(`Refusing to write to ${branch}.`);
   return branch;
 }
+
+/** @typedef {{ id: number, name: string, status: string, conclusion: string | null, html_url: string, app?: { slug: string } }} CheckRun */
 
 const encodePath = (/** @type {string} */ path) => path.split('/').map(encodeURIComponent).join('/');
 
@@ -88,10 +91,10 @@ export class GitHub {
     return this.request('GET', `pulls/${number}`);
   }
 
-  /** @param {string} sha */
+  /** @param {string} sha @returns {Promise<CheckRun[]>} */
   async checks(sha) {
     const data = await this.request('GET', `commits/${sha}/check-runs?per_page=100`);
-    return /** @type {{ name: string, status: string, conclusion: string | null, html_url: string }[]} */ (data.check_runs);
+    return data.check_runs;
   }
 }
 
@@ -101,28 +104,37 @@ export const blobSha = (/** @type {string} */ content) => {
   return createHash('sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex');
 };
 
-const failed = new Set(['failure', 'timed_out', 'cancelled', 'action_required', 'startup_failure', 'stale']);
-
-/** @param {{ status: string, conclusion: string | null }[]} runs @returns {'pending' | 'failed' | 'passed'} */
-export function summarizeChecks(runs) {
-  if (runs.some((run) => run.status === 'completed' && failed.has(run.conclusion ?? ''))) return 'failed';
-  if (!runs.length || runs.some((run) => run.status !== 'completed')) return 'pending';
-  return 'passed';
+/**
+ * The outcome of one named GitHub Actions job on a commit, from its latest run. A check with
+ * another name, or from another app, cannot stand in for it.
+ * @param {CheckRun[]} runs @param {string} name @returns {'pending' | 'failed' | 'passed'}
+ */
+export function checkOutcome(runs, name) {
+  /** @type {CheckRun | undefined} */
+  let latest;
+  for (const run of runs) {
+    if (run.name === name && run.app?.slug === 'github-actions' && (!latest || run.id > latest.id)) latest = run;
+  }
+  if (!latest || latest.status !== 'completed') return 'pending';
+  return latest.conclusion === 'success' ? 'passed' : 'failed';
 }
 
 /**
  * Publishing: commit the article file to the draft's editor branch, open a pull request against
- * the protected base branch and ask GitHub to merge it once the required checks pass.
+ * the protected base branch and ask GitHub to merge it once the required check passes.
  */
 export class Publisher {
   /**
-   * @param {{ store: import('./drafts.js').DraftStore, repository: string, baseBranch: string, apiUrl: string }} options
+   * @param {{ store: import('./drafts.js').DraftStore, repository: string, baseBranch: string, apiUrl: string,
+   *   requiredCheck: string, releaseCheck: string }} options
    */
-  constructor({ store, repository, baseBranch, apiUrl }) {
+  constructor({ store, repository, baseBranch, apiUrl, requiredCheck, releaseCheck }) {
     this.store = store;
     this.repository = repository;
     this.baseBranch = baseBranch;
     this.apiUrl = apiUrl;
+    this.requiredCheck = requiredCheck;
+    this.releaseCheck = releaseCheck;
   }
 
   /** @param {string} token */
@@ -139,23 +151,26 @@ export class Publisher {
     return this.store.lock(id, async () => {
       let draft = await this.store.require(id);
       if (revision !== draft.revision) throw new HttpError(409, 'This draft changed elsewhere. Load the latest version before publishing.');
-      if (draft.published && draft.published.path !== file.path) {
-        throw new HttpError(409, 'The slug and language cannot change after publication.');
-      }
+      if (draft.path && draft.path !== file.path) throw new HttpError(409, fixedPathMessage);
 
-      // an open pull request takes further changes; after a merge or a close, the next publish starts a new branch
+      // record a merge or a close first: an open pull request takes further changes, otherwise a new branch starts
       ({ draft } = await this.#refresh(github, draft));
+      const onBase = await github.file(file.path, this.baseBranch);
+      // only a merge of this draft may have created the file on the base branch
+      if (onBase && !draft.published) {
+        throw new HttpError(409, draft.path
+          ? `${file.path} is already on ${this.baseBranch} from another change. Close this draft's pull request and start a new draft.`
+          : `${file.path} already exists on ${this.baseBranch}. Choose another slug.`);
+      }
       let submission = draft.submission;
       if (submission?.state !== 'open') {
+        // nothing changed since the last merge: report it instead of opening an empty pull request
+        if (onBase?.sha === blobSha(file.content)) return this.#status(github, draft);
         const seq = (submission?.seq ?? 0) + 1;
         submission = { seq, branch: assertEditorBranch(`editor/${draft.id}-${seq}`), state: 'open' };
-        draft = await this.store.record(draft, { submission });
+        draft = await this.store.record(draft, { submission, path: file.path });
       }
       const branch = assertEditorBranch(submission.branch);
-
-      if (!draft.published && (await github.file(file.path, this.baseBranch))) {
-        throw new HttpError(409, `${file.path} already exists on ${this.baseBranch}. Choose another slug.`);
-      }
 
       let head = await github.ref(branch);
       if (!head) {
@@ -169,16 +184,11 @@ export class Publisher {
         }
       }
 
-      const current = await github.file(file.path, branch);
-      const previous = submission.path && submission.path !== file.path ? await github.file(submission.path, branch) : null;
-      if (current?.sha !== blobSha(file.content) || previous) {
+      if ((await github.file(file.path, branch))?.sha !== blobSha(file.content)) {
         const parent = await github.request('GET', `git/commits/${head.object.sha}`);
         const tree = await github.request('POST', 'git/trees', {
           base_tree: parent.tree.sha,
-          tree: [
-            { path: file.path, mode: '100644', type: 'blob', content: file.content },
-            ...(previous && submission.path ? [{ path: submission.path, mode: '100644', type: 'blob', sha: null }] : []),
-          ],
+          tree: [{ path: file.path, mode: '100644', type: 'blob', content: file.content }],
         });
         const verb = draft.published ? 'Update' : 'Publish';
         const commit = await github.request('POST', 'git/commits', {
@@ -186,11 +196,11 @@ export class Publisher {
         });
         await github.request('PATCH', `git/refs/heads/${assertEditorBranch(branch)}`, { sha: commit.sha, force: false });
       }
-      submission = { ...submission, path: file.path, revision: draft.revision };
+      submission = { ...submission, revision: draft.revision };
       draft = await this.store.record(draft, { submission });
 
       let pr = submission.pr ? await github.pull(submission.pr) : await this.#findOrOpen(github, branch, file.path, title);
-      if (pr.head.ref !== branch || pr.base.ref !== this.baseBranch) throw new Error('The pull request does not match the draft branch.');
+      this.#assertOurs(pr, branch);
       if (pr.title !== title) pr = await github.request('PATCH', `pulls/${pr.number}`, { title });
       submission = { ...submission, pr: pr.number, prNodeId: pr.node_id, prUrl: pr.html_url };
       draft = await this.store.record(draft, { submission });
@@ -199,7 +209,9 @@ export class Publisher {
       if (pr.mergeable_state === 'behind') {
         await github.request('PUT', `pulls/${pr.number}/update-branch`, { expected_head_sha: pr.head.sha });
         pr = await github.pull(pr.number);
+        this.#assertOurs(pr, branch);
       }
+      await this.#assertChanges(github, pr, file);
       /** @type {string | undefined} */
       let warning;
       if (!pr.auto_merge) {
@@ -212,6 +224,31 @@ export class Publisher {
       }
       return { ...(await this.#status(github, draft)), warning };
     });
+  }
+
+  /** An open pull request must still merge the draft's branch into the base branch. @param {any} pr @param {string} branch */
+  #assertOurs(pr, branch) {
+    if (pr.head.ref !== branch || pr.base.ref !== this.baseBranch) {
+      throw new HttpError(409, `Pull request #${pr.number} no longer merges ${branch} into ${this.baseBranch}. Close it on GitHub, then publish again.`);
+    }
+  }
+
+  /**
+   * The pull request may change only the article file, to exactly the content the editor wrote.
+   * Otherwise the editor turns auto-merge off and refuses to go on.
+   * @param {GitHub} github @param {any} pr @param {{ path: string, content: string }} file
+   */
+  async #assertChanges(github, pr, file) {
+    const diff = await github.request('GET', `compare/${encodeURIComponent(this.baseBranch)}...${pr.head.sha}`);
+    const files = /** @type {{ filename: string, status: string, sha: string }[]} */ (diff.files ?? []);
+    const only = files.length === 1 && files[0].filename === file.path && ['added', 'modified'].includes(files[0].status)
+      && files[0].sha === blobSha(file.content);
+    if (!only) {
+      if (pr.auto_merge) {
+        await github.graphql('mutation($id: ID!) { disablePullRequestAutoMerge(input: { pullRequestId: $id }) { clientMutationId } }', { id: pr.node_id });
+      }
+      throw new HttpError(409, `Pull request #${pr.number} changes more than this article, or other content. Close it on GitHub, then publish again.`);
+    }
   }
 
   /** @param {GitHub} github @param {string} branch @param {string} path @param {string} title */
@@ -233,25 +270,29 @@ export class Publisher {
   }
 
   /**
-   * Turns on auto-merge, which waits for branch protection. When the checks already passed,
-   * GitHub refuses auto-merge, so merge directly, pinned to the head that passed.
+   * Turns on auto-merge for the head the editor checked; GitHub then waits for branch protection.
+   * When the pull request can merge at once, GitHub refuses auto-merge: then merge directly, but only
+   * if the pull request did not move and the required check passed on that head.
    * @param {GitHub} github @param {any} pr
    */
   async #merge(github, pr) {
     try {
       await github.graphql(
-        'mutation($id: ID!) { enablePullRequestAutoMerge(input: { pullRequestId: $id, mergeMethod: SQUASH }) { clientMutationId } }',
-        { id: pr.node_id },
+        'mutation($id: ID!, $head: GitObjectID!) { enablePullRequestAutoMerge(input: { pullRequestId: $id, mergeMethod: SQUASH, expectedHeadOid: $head }) { clientMutationId } }',
+        { id: pr.node_id, head: pr.head.sha },
       );
     } catch (error) {
       const latest = await github.pull(pr.number);
-      if (latest.mergeable_state !== 'clean' || summarizeChecks(await github.checks(latest.head.sha)) !== 'passed') throw error;
-      await github.request('PUT', `pulls/${latest.number}/merge`, { sha: latest.head.sha, merge_method: 'squash' });
+      const unmoved = latest.state === 'open' && latest.head.ref === pr.head.ref && latest.base.ref === this.baseBranch && latest.head.sha === pr.head.sha;
+      if (!unmoved || latest.mergeable_state !== 'clean') throw error;
+      if (checkOutcome(await github.checks(pr.head.sha), this.requiredCheck) !== 'passed') throw error;
+      await github.request('PUT', `pulls/${pr.number}/merge`, { sha: pr.head.sha, merge_method: 'squash' });
     }
   }
 
   /**
    * Records a merge or a close of the draft's pull request, and returns the pull request while it is open.
+   * A pull request that someone retargeted publishes nothing, even when it merged.
    * @param {GitHub} github @param {import('./drafts.js').Draft} draft
    * @returns {Promise<{ draft: import('./drafts.js').Draft, pr?: any }>}
    */
@@ -259,12 +300,17 @@ export class Publisher {
     const submission = draft.submission;
     if (submission?.state !== 'open' || !submission.pr) return { draft };
     const pr = await github.pull(submission.pr);
-    if (pr.state === 'open') return { draft, pr };
-    if (!pr.merged) return { draft: await this.store.record(draft, { submission: { ...submission, state: 'closed' } }) };
+    if (pr.state === 'open') {
+      this.#assertOurs(pr, submission.branch);
+      return { draft, pr };
+    }
+    if (!pr.merged || pr.base.ref !== this.baseBranch || pr.head.ref !== submission.branch) {
+      return { draft: await this.store.record(draft, { submission: { ...submission, state: 'closed' } }) };
+    }
     return {
       draft: await this.store.record(draft, {
         submission: { ...submission, state: 'merged', mergeCommit: pr.merge_commit_sha },
-        published: { path: submission.path ?? '', revision: submission.revision ?? 0, mergedAt: pr.merged_at },
+        published: { revision: submission.revision ?? 0, mergedAt: pr.merged_at },
       }),
     };
   }
@@ -284,10 +330,10 @@ export class Publisher {
     if (submission.state === 'closed') return { state: 'closed', pull, revision: draft.revision };
     if (submission.state === 'merged') {
       const runs = submission.mergeCommit ? await github.checks(submission.mergeCommit) : [];
-      return { state: 'merged', pull, release: summarizeChecks(runs), checks: runs.map(publicRun), revision: draft.revision };
+      return { state: 'merged', pull, release: checkOutcome(runs, this.releaseCheck), checks: runs.map(publicRun), revision: draft.revision };
     }
     const runs = await github.checks(pr.head.sha);
-    const checks = summarizeChecks(runs);
+    const checks = checkOutcome(runs, this.requiredCheck);
     /** @type {string} */
     let state = checks === 'failed' ? 'checks-failed' : checks === 'pending' ? 'checks-pending' : 'checks-passed';
     if (pr.mergeable_state === 'dirty') state = 'conflict';
@@ -296,5 +342,5 @@ export class Publisher {
   }
 }
 
-/** @param {{ name: string, status: string, conclusion: string | null, html_url: string }} run */
+/** @param {CheckRun} run */
 const publicRun = ({ name, status, conclusion, html_url }) => ({ name, status, conclusion, url: html_url });

@@ -92,6 +92,9 @@ export function problems(fields) {
   return found;
 }
 
+/** The repository file of the article. @param {Fields} fields */
+export const articlePath = (fields) => `content/posts/${fields.slug}.${fields.lang}.md`;
+
 /**
  * The Markdown file that the preview renders and Publish commits.
  * Values are JSON strings and arrays, which YAML reads as they are.
@@ -115,7 +118,7 @@ export function articleFile(fields) {
     .map(([key, value]) => `${key}: ${JSON.stringify(value)}`);
   const body = fields.body.trim();
   return {
-    path: `content/posts/${fields.slug}.${fields.lang}.md`,
+    path: articlePath(fields),
     content: `---\n${frontmatter.join('\n')}\n---\n\n${body}\n`,
   };
 }

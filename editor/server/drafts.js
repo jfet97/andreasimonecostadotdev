@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { mkdir, readdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { emptyFields, normalizeFields } from './article.js';
+import { articlePath, emptyFields, normalizeFields } from './article.js';
 import { HttpError } from './http.js';
 
 /**
@@ -10,7 +10,6 @@ import { HttpError } from './http.js';
  * @property {number} seq
  * @property {string} branch
  * @property {'open' | 'merged' | 'closed'} state
- * @property {string} [path] file committed on the branch
  * @property {number} [revision] draft revision committed on the branch
  * @property {number} [pr]
  * @property {string} [prNodeId]
@@ -22,9 +21,12 @@ import { HttpError } from './http.js';
  * @property {string} createdAt
  * @property {string} updatedAt
  * @property {Fields} fields
+ * @property {string | null} path repository file of the article, fixed by its first submission
  * @property {Submission | null} submission
- * @property {{ path: string, revision: number, mergedAt: string } | null} published last merged version
+ * @property {{ revision: number, mergedAt: string } | null} published last merged version
  */
+
+export const fixedPathMessage = 'The slug and language are fixed once the article is submitted.';
 
 const idPattern = /^[0-9a-f]{16}$/;
 const maxDrafts = 500;
@@ -98,7 +100,7 @@ export class DraftStore {
     if ((await readdir(this.dir)).length >= maxDrafts) throw new HttpError(409, 'There are too many drafts.');
     const now = new Date().toISOString();
     return this.#write({
-      id: randomBytes(8).toString('hex'), revision: 1, createdAt: now, updatedAt: now, fields: emptyFields(), submission: null, published: null,
+      id: randomBytes(8).toString('hex'), revision: 1, createdAt: now, updatedAt: now, fields: emptyFields(), path: null, submission: null, published: null,
     });
   }
 
@@ -108,8 +110,8 @@ export class DraftStore {
       const draft = await this.require(id);
       if (revision !== draft.revision) throw new HttpError(409, 'This draft changed elsewhere. Load the latest version.', { draft });
       const fields = normalizeFields(input);
-      if (draft.published && (fields.slug !== draft.fields.slug || fields.lang !== draft.fields.lang)) {
-        throw new HttpError(409, 'The slug and language cannot change after publication.', { draft });
+      if (draft.path && articlePath(fields) !== draft.path) {
+        throw new HttpError(409, fixedPathMessage, { locked: { slug: draft.fields.slug, lang: draft.fields.lang } });
       }
       return this.#write({ ...draft, fields, revision: draft.revision + 1, updatedAt: new Date().toISOString() });
     });
@@ -117,7 +119,7 @@ export class DraftStore {
 
   /**
    * Stores publishing progress without changing the content revision. Call it inside lock().
-   * @param {Draft} draft @param {Partial<Pick<Draft, 'submission' | 'published'>>} changes
+   * @param {Draft} draft @param {Partial<Pick<Draft, 'path' | 'submission' | 'published'>>} changes
    */
   record(draft, changes) {
     return this.#write({ ...draft, ...changes });

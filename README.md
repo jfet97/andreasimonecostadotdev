@@ -20,4 +20,4 @@ Run `npm run check` to check the project, `npm test` to test the scripts and `np
 
 Article comments use Utterances until the switch to Remark42 described in [deploy/comments.md](deploy/comments.md).
 
-The site owner can also write, preview and publish articles in the browser at `/editor/`. See [editor/README.md](editor/README.md) for how it works and how to provision it.
+The site owner can also write, preview and publish articles in a private browser editor on its own origin; the site's `/editor/` address leads there. See [editor/README.md](editor/README.md) for how it works and how to provision it.
