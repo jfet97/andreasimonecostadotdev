@@ -51,8 +51,11 @@ the slug and language, and so the article's file.
 environment: no token, secret or session. It builds with the site's Markdown
 settings, Shiki themes and Mermaid renderer, then renders `Article.astro` with
 the site's layout and styles. The editor shows the result in an iframe with
-`sandbox="allow-same-origin"` and a CSP that forbids scripts. MDX is not
-supported: drafts are Markdown only.
+`sandbox="allow-same-origin"` and a CSP that forbids scripts. Images with a
+root-relative address, such as covers and images in the text, are on the public
+site, not in the editor: the preview page loads them from `EDITOR_SITE_ORIGIN`,
+which its CSP allows. The article file does not change. MDX is not supported:
+drafts are Markdown only.
 
 **Publishing.** Publish commits `content/posts/<slug>.<lang>.md` to a branch
 named `editor/<draft>-<n>`, opens or updates a pull request against `main`, and
@@ -61,7 +64,11 @@ checks that the pull request still merges that branch into `main` and changes
 only this article, to the content it wrote; auto-merge is bound to that head
 commit. A file that is already on `main` is replaced only by a draft that
 published it or opened it from the published list, and only while `main` still
-has the version (Git blob ID) that the draft read or last merged. If GitHub reports the pull request ready, the editor merges it
+has the version (Git blob ID) that the draft read or last merged. Before it
+commits, the branch must still have the file as the editor left it: its last
+commit there, or the version that the branch started from. A change that someone
+pushed to the branch is never replaced: Publish is refused and auto-merge is
+turned off. If GitHub reports the pull request ready, the editor merges it
 only when the `Verify site` job from GitHub Actions passed on the same head.
 The editor shows the state of that job, a branch behind `main`, conflicts, the
 merge and the result of the `publish` job. Publishing again is safe: the editor
@@ -82,7 +89,8 @@ button. The editor accepts only a file name that the site's current
 `/posts.json` lists: a `.md` name in `content/posts`, with no folder. It reads
 that file from the newest `main` commit, checks that its language and address
 match the site, and starts a private draft with it, or opens the draft that
-already edits that version. The draft records the file's path, the commit and
+already edits that version or has an open pull request. Before it chooses, it
+records whether GitHub merged or closed each such pull request. The draft records the file's path, the commit and
 blob ID it read, and the file itself. The file name, slug and language stay
 fixed, so the address and the comments stay with the article. Publish changes
 only the front matter lines of the details that changed, adds new details at
@@ -94,8 +102,12 @@ this. The editor refuses front matter it cannot rewrite safely: it accepts one
 the site. The pull request may only modify that file. If `main` has another
 version than the one the draft read or last merged, for example after an edit
 on GitHub, Publish is refused and auto-merge is turned off; the draft keeps its
-text, and Edit starts a new draft from the current version. Opening, saving and
-previewing never write to GitHub.
+text, and Edit starts a new draft from the current version. A draft that an
+older editor published has no recorded version: the editor takes it from the
+recorded merge commit, which must have the same file as the merged pull
+request's head, and never from `main` as it is now. If it cannot confirm that
+version, Publish is refused in the same way. Opening, saving and previewing
+never write to GitHub.
 
 ## Provision
 

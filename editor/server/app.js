@@ -7,7 +7,7 @@ import { Auth, loginCookie, sessionCookie } from './auth.js';
 import { DraftStore } from './drafts.js';
 import { GitHubError, Publisher } from './github.js';
 import { HttpError, cookie, cookies, documentCsp, escapeHtml, readJson, send, sendJson } from './http.js';
-import { PreviewError, Previewer } from './preview.js';
+import { PreviewError, Previewer, siteImages } from './preview.js';
 import { publishedArticles, publishedSource } from './published.js';
 
 /** @typedef {import('./http.js').Request} Request @typedef {import('./http.js').Response} Response */
@@ -23,13 +23,16 @@ const previewTypes = new Map([
   ['.png', 'image/png'], ['.webp', 'image/webp'], ['.jpg', 'image/jpeg'], ['.svg', 'image/svg+xml'],
 ]);
 
-// the preview runs no script at all and can only load same-origin styles, fonts and images
-const previewCsp = [
+/*
+ * The preview runs no script at all and loads only same-origin styles and fonts. Its images come from the
+ * editor's preview build, from the site, whose images it uses, or from HTTPS links in the article.
+ */
+const previewCsp = (/** @type {string} */ siteOrigin) => [
   'sandbox allow-same-origin',
   "default-src 'none'",
   "style-src 'self' 'unsafe-inline'",
   "font-src 'self'",
-  "img-src 'self' data: https:",
+  `img-src 'self' data: https: ${siteOrigin}`,
   "base-uri 'none'",
   "form-action 'none'",
   "frame-ancestors 'self'",
@@ -240,7 +243,7 @@ export async function createEditor(config) {
 
   /** @param {Response} res @param {string} id @param {string | null} theme */
   async function sendPreview(res, id, theme) {
-    const headers = { 'Content-Type': 'text/html; charset=utf-8', 'Content-Security-Policy': previewCsp, 'X-Frame-Options': 'SAMEORIGIN' };
+    const headers = { 'Content-Type': 'text/html; charset=utf-8', 'Content-Security-Policy': previewCsp(config.siteOrigin), 'X-Frame-Options': 'SAMEORIGIN' };
     const draft = await store.require(id);
     const found = problems(draft.fields).filter(({ field }) => field !== 'body');
     let html;
@@ -253,6 +256,7 @@ export async function createEditor(config) {
       const message = `<!doctype html><html lang="en"><meta charset="utf-8"><title>Preview failed</title><h1>The preview could not be built</h1><pre>${escapeHtml(error.message)}</pre></html>`;
       return send(res, 422, headers, message);
     }
+    html = siteImages(html, config.siteOrigin);
     // the site's own theme switch is a script, so the requested theme is set on the page instead
     if (theme === 'light' || theme === 'dark') html = html.replace(/<html\b/i, `<html data-theme="${theme}"`);
     send(res, 200, headers, html);

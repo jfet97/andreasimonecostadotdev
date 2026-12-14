@@ -247,7 +247,9 @@ export function updateArticle(content, fields) {
 
   const check = readArticle(updated);
   const kept = (/** @type {ArticleSource} */ article) => article.lines.filter((line) => !editable.some((key) => key === keyOf(line))).join('\n');
-  const exact = [...editable, 'body'].every((key) => same(check.fields[/** @type {keyof Fields} */ (key)], fields[/** @type {keyof Fields} */ (key)]));
+  const exact = editable.every((key) => same(check.fields[key], fields[key]))
+    // blank lines at the start of the text read back as part of the lead, so compare everything after the front matter
+    && check.lead + check.fields.body === base.lead + fields.body;
   if (!exact || kept(check) !== kept(base)) throw unsafe('the changed details could not be written back exactly.');
   return updated;
 }

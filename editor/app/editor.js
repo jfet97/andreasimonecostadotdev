@@ -340,9 +340,12 @@ function describe(status) {
     case 'checks-passed': parts.push('Checks passed on ', pr(), status.autoMerge ? '. GitHub is merging it.' : '. It is waiting to merge.'); break;
     case 'behind': parts.push(pr(), ' is behind main. Publish again to update it.'); break;
     case 'conflict': parts.push(pr(), ' conflicts with main. Resolve it on GitHub.'); break;
-    case 'stale': {
+    case 'stale':
+    case 'unverified': {
       const restart = 'choose Edit on the published article to start from the current version, and copy your changes there.';
-      parts.push(`${state.draft?.path} changed on main after this draft read it, so Publish would undo that change and is blocked. Your text stays here. `);
+      parts.push(status.state === 'stale'
+        ? `${state.draft?.path} changed on main after this draft read it, so Publish would undo that change and is blocked. Your text stays here. `
+        : `The editor cannot confirm which version of ${state.draft?.path} this draft last published, so Publish could undo a later change on main and is blocked. Your text stays here. `);
       parts.push(...(status.open ? ['Close ', pr(), ` on GitHub, then ${restart}`] : [`To go on, ${restart}`]));
       break;
     }

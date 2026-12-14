@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { articleFile, readArticle, updateArticle } from '../server/article.js';
 import { loadConfig } from '../server/config.js';
 import { assertEditorBranch, blobSha } from '../server/github.js';
-import { childEnv } from '../server/preview.js';
+import { childEnv, siteImages } from '../server/preview.js';
 import { article, legacy, legacyFile, other, owner, publishedIndex, startEditor } from './harness.js';
 
 /** @type {Awaited<ReturnType<typeof startEditor>>} */
@@ -612,6 +612,8 @@ describe('editing published articles', () => {
       }, name);
       assert.equal(article.body, content.slice(content.indexOf('\n---\n', 3) + 5).replace(/^\n+/, ''), name);
       assert.equal(updateArticle(content, article.fields), content, `${name}: an unchanged draft writes the same bytes`);
+      const spaced = updateArticle(content, { ...article.fields, body: `\n\n${article.fields.body}` });
+      assert.equal(spaced, `${content.slice(0, content.length - article.body.length)}\n\n${article.body}`, `${name}: blank lines before the text are kept`);
 
       const changes = {
         title: `${article.fields.title} (revised)`, description: 'A new "description".', date: '2026-12-14', translation: 'a-new-key',
@@ -855,27 +857,151 @@ describe('editing published articles', () => {
     assert.equal(github.writes.length, writes, 'nothing was written to GitHub');
   });
 
-  test('drafts saved before published editing keep working', async () => {
+  test('Edit first records what happened to the pull requests on GitHub, and keeps every text', async () => {
     const { github } = editor;
     const client = editor.client();
     await client.signIn(owner.login);
-    const created = await newDraft(client, article({ slug: 'older-draft', title: 'Older draft' }));
-    const first = await publish(client, created);
-    github.merge(first.data.pull.number);
-    // the file as an older editor wrote it: no blob in the submission, no source and no upstream
-    const file = join(editor.folder, 'data', 'drafts', `${created.id}.json`);
-    const stored = JSON.parse(await readFile(file, 'utf8'));
-    const { blob, ...submission } = stored.submission;
-    assert.ok(blob);
-    await writeFile(file, JSON.stringify({ ...stored, submission }));
+    const name = 'How to express correlations.en.md';
+    const path = `content/posts/${name}`;
+    list([name]);
 
-    assert.equal((await client.json(`/editor/api/drafts/${created.id}/status`)).data.state, 'merged');
-    const merged = (await client.json(`/editor/api/drafts/${created.id}`)).data.draft;
-    assert.equal(merged.upstream, undefined, 'an older merge records no version to compare with');
-    const edited = (await save(client, merged, { body: 'Second version.' })).data.draft;
-    const second = await publish(client, edited);
+    // a draft with an open pull request, which then goes stale
+    const first = (await open(client, name)).data.draft;
+    const mine = (await save(client, first, { body: `${first.fields.body}\nMine.\n` })).data.draft;
+    const number = (await publish(client, mine)).data.pull.number;
+    github.push('main', { [path]: `${legacyFile(name)}\nTheirs.\n` });
+    assert.equal((await open(client, name)).data.draft.id, first.id, 'the open pull request keeps its draft in use');
+
+    // someone closes the pull request on GitHub: the next Edit sees it and starts from the current version
+    github.pulls.get(number).state = 'closed';
+    const fresh = await open(client, name);
+    assert.equal(fresh.status, 201, JSON.stringify(fresh.data));
+    assert.equal(fresh.data.draft.source.content, `${legacyFile(name)}\nTheirs.\n`);
+    const stale = (await client.json(`/editor/api/drafts/${first.id}`)).data.draft;
+    assert.equal(stale.submission.state, 'closed');
+    assert.equal(stale.fields.body, mine.fields.body, 'the stale draft keeps its text');
+
+    // a closed pull request on a draft that is still current keeps that draft in use, with its text
+    const next = (await save(client, fresh.data.draft, { description: 'Mine too.' })).data.draft;
+    const again = await publish(client, next);
+    assert.equal(again.status, 200, JSON.stringify(again.data));
+    github.pulls.get(again.data.pull.number).state = 'closed';
+    const reused = await open(client, name);
+    assert.equal(reused.status, 200);
+    assert.equal(reused.data.draft.id, next.id);
+    assert.equal(reused.data.draft.submission.state, 'closed');
+    assert.equal(reused.data.draft.fields.description, 'Mine too.');
+  });
+
+  test('never writes over a change that someone pushed to the pull request branch', async () => {
+    const { github } = editor;
+    const client = editor.client();
+    await client.signIn(owner.login);
+    const name = 'Come invertire una type map.it.md';
+    const path = `content/posts/${name}`;
+    list([name]);
+    const draft = (await open(client, name)).data.draft;
+    const first = (await save(client, draft, { description: 'Prima.' })).data.draft;
+    const opened = await publish(client, first);
+    assert.equal(opened.status, 200, JSON.stringify(opened.data));
+    const branch = `editor/${draft.id}-1`;
+    const pr = github.pulls.get(opened.data.pull.number);
+
+    // a retry after a lost answer finds its own commit and writes nothing
+    const second = (await save(client, first, { description: 'Seconda.' })).data.draft;
+    assert.equal((await publish(client, second)).status, 200);
+    const file = join(editor.folder, 'data', 'drafts', `${draft.id}.json`);
+    const stored = JSON.parse(await readFile(file, 'utf8'));
+    await writeFile(file, JSON.stringify({ ...stored, submission: { ...stored.submission, blob: blobSha(/** @type {string} */ (github.file(`editor/${draft.id}-1`, path)).replace('Seconda.', 'Prima.')) } }));
+    const commits = github.writes.filter(({ path: url }) => url.endsWith('/git/commits')).length;
+    const retry = await publish(client, second);
+    assert.equal(retry.status, 200, JSON.stringify(retry.data));
+    assert.equal(github.writes.filter(({ path: url }) => url.endsWith('/git/commits')).length, commits, 'no new commit');
+    assert.ok(pr.auto_merge);
+
+    // someone changes the article on the branch: the next publish keeps that change and stops
+    const theirs = /** @type {string} */ (github.file(branch, path)).replace('Seconda.', 'Loro.');
+    github.push(branch, { [path]: theirs });
+    const third = (await save(client, second, { description: 'Terza.' })).data.draft;
+    const writes = github.writes.length;
+    const refused = await publish(client, third);
+    assert.equal(refused.status, 409);
+    assert.match(refused.data.error, /cannot confirm as its own/);
+    assert.equal(github.file(branch, path), theirs, 'their change stays');
+    assert.equal(pr.auto_merge, null, 'auto-merge is turned off');
+    assert.deepEqual(github.writes.slice(writes).map(({ path: url }) => url), ['/graphql'], 'only auto-merge was turned off');
+    assert.equal((await client.json(`/editor/api/drafts/${draft.id}`)).data.draft.fields.description, 'Terza.', 'the text stays');
+  });
+
+  test('a draft from an older editor finds its published version in its merge, never on main as it is now', async () => {
+    const { github } = editor;
+    const client = editor.client();
+    await client.signIn(owner.login);
+    const file = (/** @type {string} */ id) => join(editor.folder, 'data', 'drafts', `${id}.json`);
+    /** Rewrites a draft as an older editor stored it: no blob in its submission, no source and no upstream. @param {string} id */
+    const older = async (id) => {
+      const { upstream, source, ...stored } = JSON.parse(await readFile(file(id), 'utf8'));
+      const { blob, ...submission } = stored.submission;
+      assert.equal(source, undefined);
+      await writeFile(file(id), JSON.stringify({ ...stored, submission }));
+      return { upstream, blob };
+    };
+
+    // a pull request that merges after the update: its version comes from the merge commit and the pull request head
+    const intact = await newDraft(client, article({ slug: 'older-draft', title: 'Older draft' }));
+    const opened = await publish(client, intact);
+    github.merge(opened.data.pull.number);
+    await older(intact.id);
+    assert.equal((await client.json(`/editor/api/drafts/${intact.id}/status`)).data.state, 'merged');
+    const merged = (await client.json(`/editor/api/drafts/${intact.id}`)).data.draft;
+    assert.deepEqual(merged.upstream, { sha: blobSha(articleFile(article({ slug: 'older-draft', title: 'Older draft' })).content), commit: github.refs.get('main') });
+    const second = await publish(client, (await save(client, merged, { body: 'Second version.' })).data.draft);
     assert.equal(second.status, 200, JSON.stringify(second.data));
-    assert.equal(github.pulls.get(second.data.pull.number).head.ref, `editor/${created.id}-2`);
+    assert.equal(github.pulls.get(second.data.pull.number).head.ref, `editor/${intact.id}-2`);
+
+    // a merge that an older editor already recorded, then a change on main: the change is kept
+    const changed = await newDraft(client, article({ slug: 'older-changed', title: 'Older changed' }));
+    const path = 'content/posts/older-changed.en.md';
+    github.merge((await publish(client, changed)).data.pull.number);
+    assert.equal((await client.json(`/editor/api/drafts/${changed.id}/status`)).data.state, 'merged');
+    assert.ok((await older(changed.id)).upstream, 'the current editor recorded it');
+    const theirs = `${github.file('main', path)}\nChanged on GitHub.\n`;
+    github.push('main', { [path]: theirs });
+    const stored = (await client.json(`/editor/api/drafts/${changed.id}`)).data.draft;
+    const refused = await publish(client, (await save(client, stored, { body: 'Mine.' })).data.draft);
+    assert.equal(refused.status, 409);
+    assert.match(refused.data.error, /changed on main/);
+    assert.equal(github.refs.has(`editor/${changed.id}-2`), false);
+    assert.equal(github.file('main', path), theirs);
+    assert.equal((await client.json(`/editor/api/drafts/${changed.id}/status`)).data.state, 'stale');
+
+    // without the merge of its published version, the editor cannot tell what changed since: it refuses and keeps the text
+    const lost = await newDraft(client, article({ slug: 'older-lost', title: 'Older lost' }));
+    github.merge((await publish(client, lost)).data.pull.number);
+    assert.equal((await client.json(`/editor/api/drafts/${lost.id}/status`)).data.state, 'merged');
+    await older(lost.id);
+    const record = JSON.parse(await readFile(file(lost.id), 'utf8'));
+    await writeFile(file(lost.id), JSON.stringify({ ...record, submission: { seq: 2, branch: `editor/${lost.id}-2`, state: 'closed', revision: record.revision } }));
+    const unverified = (await client.json(`/editor/api/drafts/${lost.id}/status`)).data;
+    assert.equal(unverified.state, 'unverified');
+    const writes = github.writes.length;
+    const blocked = await publish(client, (await save(client, record, { body: 'Kept.' })).data.draft);
+    assert.equal(blocked.status, 409);
+    assert.match(blocked.data.error, /cannot confirm which version/);
+    assert.equal(github.writes.length, writes, 'nothing was written');
+    assert.equal((await client.json(`/editor/api/drafts/${lost.id}`)).data.draft.fields.body, 'Kept.');
+
+    // an open pull request from an older editor: its branch content cannot be confirmed, so only an unchanged retry goes on
+    const pending = await newDraft(client, article({ slug: 'older-open', title: 'Older open' }));
+    const number = (await publish(client, pending)).data.pull.number;
+    await older(pending.id);
+    assert.equal((await publish(client, pending)).status, 200, 'the same version is already on the branch');
+    await older(pending.id);
+    const edited = (await save(client, pending, { body: 'Edited after the update.' })).data.draft;
+    const guarded = await publish(client, edited);
+    assert.equal(guarded.status, 409);
+    assert.match(guarded.data.error, /cannot confirm as its own/);
+    assert.equal(github.pulls.get(number).auto_merge, null, 'auto-merge is turned off');
   });
 });
 
@@ -886,4 +1012,18 @@ test('the preview child gets no credentials from the editor environment', () => 
   assert.deepEqual(Object.keys(env).sort(), [
     'ASTRO_TELEMETRY_DISABLED', 'EDITOR_PREVIEW_CACHE', 'EDITOR_PREVIEW_INPUT', 'EDITOR_PREVIEW_OUTPUT', 'HOME', 'NODE_ENV', 'PATH', 'TMPDIR',
   ]);
+});
+
+test('the preview loads root-relative images from the site and changes nothing else', () => {
+  const site = 'https://site.example';
+  const page = (/** @type {(path: string) => string} */ image) => [
+    `<img src="${image('/images/a.jpg')}" alt="a > b" loading="lazy">`,
+    `<img alt="see src='/images/x.png'" src='${image('/images/b.svg')}'>`,
+    `<picture><source srcset="${image('/images/c.webp')} 1x, ${image('/images/c@2x.webp')} 2x" type="image/webp">`,
+    `<img src=${image('/images/c.png')} srcset="${image('/images/c,1.png')} 480w,${image('/images/d.png')} 800w, ${image('/images/e.png')}, ${image('/images/f.png')}"></picture>`,
+    '<img src="/editor/preview/_astro/avatar.webp"><img src="//cdn.example/x.png"><img src="https://other.example/y.png">',
+    '<img src="data:image/png;base64,AA==" data-src="/images/g.png"><img src="images/relative.png">',
+    '<a href="/posts/x/">link</a><link rel="alternate" href="/it/posts/x/"><code>&lt;img src="/images/h.png"&gt;</code>',
+  ].join('\n');
+  assert.equal(siteImages(page((path) => path), site), page((path) => `${site}${path}`));
 });

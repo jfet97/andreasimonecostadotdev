@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { after, before, test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
-import { legacy, owner, startEditor } from './harness.js';
+import { readArticle } from '../server/article.js';
+import { legacy, legacyFile, owner, publishedIndex, startEditor } from './harness.js';
 
 /** @type {Awaited<ReturnType<typeof startEditor>>} */
 let editor;
@@ -200,6 +204,73 @@ test('Edit opens a published article in a private draft, and the same draft the 
   })).status);
   assert.equal(refused, 422);
   await context.close();
+});
+
+test('the preview shows the site\'s cover and text images from the site, in both languages and themes, and asks no other host', { timeout: 240_000 }, async () => {
+  const { github, site } = editor;
+  // real articles with a cover, Markdown images and an HTML image, on main and in the site index
+  const names = ['Cloning JavaScript objects with graph theory.md', 'Sul this e i tipi ricorsivi.it.md'];
+  github.push('main', Object.fromEntries(names.map((name) => [`content/posts/${name}`, legacyFile(name)])));
+  const posts = [...publishedIndex.posts, ...names.map((name) => {
+    const { fields, slug } = readArticle(legacyFile(name));
+    return { title: fields.title, date: fields.date, lang: fields.lang, path: `${fields.lang === 'it' ? '/it' : ''}/posts/${encodeURIComponent(slug)}/`, source: name };
+  })];
+  // the site serves its images, as the public site does
+  const folder = fileURLToPath(new URL('../../static/images/', import.meta.url));
+  /** @type {Record<string, string>} */
+  const types = { '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.svg': 'image/svg+xml' };
+  site.handler = (req, res) => {
+    const { pathname } = new URL(req.url ?? '/', site.url);
+    if (pathname === '/posts.json') return void res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ posts }));
+    const image = /^\/images\/((?:[\w-]+\/)*[\w-]+(\.\w+))$/.exec(pathname);
+    if (!image || !types[image[2]]) return void res.writeHead(404).end();
+    readFile(join(folder, image[1])).then((body) => res.writeHead(200, { 'Content-Type': types[image[2]] }).end(body), () => res.writeHead(404).end());
+  };
+  const expected = {
+    [names[0]]: ['/images/graphs/beee.jpg', '/images/graphs/undir.svg', '/images/graphs/dir.svg', '/images/graphs/4_alone.svg', '/images/graphs/4_not_alone.svg'],
+    [names[1]]: ['/images/this_tipi_ricorsivi/carbon.png', '/images/this_tipi_ricorsivi/what.jpeg'],
+  };
+
+  const writes = github.writes.length;
+  const { context, page } = await signedIn();
+  try {
+    /** @type {string[]} */
+    const requests = [];
+    context.on('request', (request) => requests.push(request.url()));
+    /** @type {Map<string, number>} */
+    const statuses = new Map();
+    context.on('response', (response) => statuses.set(response.url(), response.status()));
+    for (const name of names) {
+      const id = await page.evaluate(async (source) => (await (await fetch('/editor/api/published/edit', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ source }),
+      })).json()).draft.id, name);
+      for (const theme of ['light', 'dark']) {
+        const preview = await context.newPage();
+        const response = await preview.goto(`${editor.origin}/editor/preview/drafts/${id}?theme=${theme}`, { timeout: 180_000 });
+        assert.equal(response?.status(), 200, `${name} ${theme}`);
+        assert.equal(await preview.locator('html').getAttribute('data-theme'), theme);
+        // images below the fold load lazily: bring each one into view
+        for (const image of await preview.locator('img').all()) await image.scrollIntoViewIfNeeded();
+        await preview.waitForFunction(() => [...document.images].every((image) => image.complete));
+        const images = await preview.evaluate(() => [...document.images].map((image) => ({ src: image.currentSrc, width: image.naturalWidth })));
+        for (const path of expected[name]) {
+          assert.ok(images.some(({ src }) => src === `${site.url}${path}`), `${name} ${theme}: ${path} comes from the site`);
+          assert.equal(statuses.get(`${site.url}${path}`), 200, `${name} ${theme}: ${path} loads`);
+        }
+        // the repository's dir.svg does not decode in Chromium, on the public site either
+        const broken = images.filter(({ src, width }) => width === 0 && src !== `${site.url}/images/graphs/dir.svg`);
+        assert.deepEqual(broken, [], `${name} ${theme}: every image shows`);
+        await preview.close();
+      }
+    }
+    assert.ok(expected[names[0]].every((path) => site.requests.includes(`GET ${path}`)), 'the site served the images');
+    const origins = new Set(requests.filter((url) => !url.startsWith('data:')).map((url) => new URL(url).origin));
+    assert.deepEqual([...origins].sort(), [editor.origin, site.url].sort(), 'the editor and the site are the only hosts');
+    assert.equal(github.writes.length, writes, 'nothing went to GitHub');
+  } finally {
+    site.handler = null;
+    await context.close();
+  }
 });
 
 test('the bar lines up its controls at every width, in both color schemes', async () => {

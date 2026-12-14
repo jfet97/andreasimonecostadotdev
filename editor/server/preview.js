@@ -66,6 +66,32 @@ export function explain(log, content) {
 }
 
 /**
+ * The site's images, such as covers and images in the text, are served by the public site, not by the editor.
+ * A root-relative src or srcset of an img or source tag in the rendered page gets the site's origin, so the
+ * preview loads them from there. The preview's own built files and every other URL stay as they are, and
+ * the article file does not change.
+ * @param {string} html @param {string} siteOrigin
+ */
+export function siteImages(html, siteOrigin) {
+  const absolute = (/** @type {string} */ url) => url.startsWith('/') && !url.startsWith('//') && !url.startsWith('/editor/preview/_astro/')
+    ? `${siteOrigin}${url}` : url;
+  // each srcset candidate is a URL, which ends at a space or at commas before one, then its descriptors up to a comma
+  const candidates = (/** @type {string} */ value) => value.replace(/(^|,)(\s*)([^\s,]+(?:,+[^\s,]+)*)/g,
+    (/** @type {string} */ _, /** @type {string} */ comma, /** @type {string} */ space, /** @type {string} */ url) => `${comma}${space}${absolute(url)}`);
+  return html.replace(/<(?:img|source)\b(?:[^>"']|"[^"]*"|'[^']*')*>/gi, (tag) => tag.replace(
+    // one whole attribute at a time, so text inside another attribute's value is never taken for an attribute
+    /(\s+)([^\s"'>/=]+)(?:(\s*=\s*)(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g,
+    (attribute, space, name, equals, double, single, bare) => {
+      const value = double ?? single ?? bare;
+      const kind = name.toLowerCase();
+      if (value === undefined || (kind !== 'src' && kind !== 'srcset')) return attribute;
+      const quote = double !== undefined ? '"' : single !== undefined ? "'" : '';
+      return `${space}${name}${equals}${quote}${kind === 'src' ? absolute(value) : candidates(value)}${quote}`;
+    },
+  ));
+}
+
+/**
  * Renders an article file with the site's Astro build in a child process.
  * The child gets only the Markdown file and a minimal environment: no tokens, secrets or sessions.
  * Builds run one at a time; results are cached by content.

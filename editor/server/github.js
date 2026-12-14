@@ -176,10 +176,22 @@ export class Publisher {
       if (!source.published || source.fields.lang !== article.lang || address !== article.path) {
         throw new HttpError(409, `${article.file} on ${this.baseBranch} is not the article the site shows. Wait for the site to update, then try again.`);
       }
-      // the draft that edits this version, or one with an open pull request, which then shows any conflict
-      const current = (await this.store.list()).find((draft) => draft.path === article.file
-        && (draft.upstream?.sha === found.sha || draft.submission?.state === 'open'));
-      if (current) return { draft: current, reused: true };
+      /*
+       * The draft that edits this version, or one with an open pull request, which then shows any conflict.
+       * Each candidate first records what happened to its pull request on GitHub, under its own lock, so a
+       * pull request that someone closed or merged does not keep an outdated draft in use.
+       */
+      for (const { id } of (await this.store.list()).filter((draft) => draft.path === article.file)) {
+        const current = await this.store.lock(id, async () => {
+          const stored = await this.store.get(id);
+          return stored && (await this.#refresh(github, stored)).draft;
+        }).catch((/** @type {unknown} */ error) => {
+          // a pull request that no longer merges this draft: the draft is not the one to continue
+          if (error instanceof HttpError) return null;
+          throw error;
+        });
+        if (current && (current.upstream?.sha === found.sha || current.submission?.state === 'open')) return { draft: current, reused: true };
+      }
       const draft = await this.store.create({
         fields: source.fields,
         path: article.file,
@@ -205,6 +217,11 @@ export class Publisher {
       /** @type {any} */
       let open;
       ({ draft, pr: open } = await this.#refresh(github, draft));
+      if (draft.published && !draft.upstream) {
+        // without the version that this draft last merged, a change made on the base branch since then cannot be seen
+        if (open?.auto_merge) await this.#disableAutoMerge(github, open);
+        throw new HttpError(409, this.#unverifiedMessage(file.path));
+      }
       // one base commit for the check below and for a new branch, so the base cannot change in between
       const base = (await github.request('GET', `git/ref/heads/${this.baseBranch}`)).object.sha;
       const onBase = await github.file(file.path, base);
@@ -244,7 +261,18 @@ export class Publisher {
         }
       }
 
-      if ((await github.file(file.path, branch))?.sha !== blobSha(file.content)) {
+      /*
+       * The branch must still have the file as the editor left it: its last commit there, or the base version
+       * that the branch started from. A change that someone else pushed to the branch is never written over.
+       * The head is read once, and the fast-forward-only update below fails if the branch moves after that.
+       */
+      const onBranch = (await github.file(file.path, head.object.sha))?.sha;
+      if (onBranch !== blobSha(file.content) && onBranch !== (submission.blob ?? draft.upstream?.sha)) {
+        if (open?.auto_merge) await this.#disableAutoMerge(github, open);
+        throw new HttpError(409, `${branch} has a version of ${file.path} that the editor cannot confirm as its own, so publishing could undo a change made there. Your text stays in this draft. `
+          + (submission.pr ? `Close pull request #${submission.pr} on GitHub, then publish again to start a new one.` : `Delete ${branch} on GitHub, then publish again.`));
+      }
+      if (onBranch !== blobSha(file.content)) {
         const parent = await github.request('GET', `git/commits/${head.object.sha}`);
         const tree = await github.request('POST', 'git/trees', {
           base_tree: parent.tree.sha,
@@ -333,6 +361,13 @@ export class Publisher {
       + 'to start from the current version and copy your changes there.';
   }
 
+  /** @param {string} path */
+  #unverifiedMessage(path) {
+    return `The editor cannot confirm which version of ${path} this draft last published, so publishing could undo a later change on ${this.baseBranch}. `
+      + 'Your text stays in this draft. Close its open pull request, if any, then choose Edit on the published article '
+      + 'to start from the current version and copy your changes there.';
+  }
+
   /** @param {GitHub} github @param {string} branch @param {string} path @param {string} title @param {boolean} update */
   async #findOrOpen(github, branch, path, title, update) {
     const find = async () => (await github.request('GET', `pulls?state=open&base=${encodeURIComponent(this.baseBranch)}&head=${encodeURIComponent(`${github.owner}:${branch}`)}`))[0];
@@ -380,7 +415,12 @@ export class Publisher {
    */
   async #refresh(github, draft) {
     const submission = draft.submission;
-    if (submission?.state !== 'open' || !submission.pr) return { draft };
+    if (submission?.state !== 'open' || !submission.pr) {
+      // a draft that an older editor published has no version to compare with: find it in its recorded merge
+      if (!draft.published || draft.upstream || submission?.state !== 'merged') return { draft };
+      const upstream = await this.#mergedVersion(github, draft.path, submission);
+      return { draft: upstream ? await this.store.record(draft, { upstream }) : draft };
+    }
     const pr = await github.pull(submission.pr);
     if (pr.state === 'open') {
       this.#assertOurs(pr, submission.branch);
@@ -389,14 +429,32 @@ export class Publisher {
     if (!pr.merged || pr.base.ref !== this.baseBranch || pr.head.ref !== submission.branch) {
       return { draft: await this.store.record(draft, { submission: { ...submission, state: 'closed' } }) };
     }
+    const merged = { ...submission, state: /** @type {const} */ ('merged'), mergeCommit: pr.merge_commit_sha };
+    // the next publication must replace exactly this version
+    const upstream = submission.blob ? { sha: submission.blob, commit: pr.merge_commit_sha } : await this.#mergedVersion(github, draft.path, merged, pr);
     return {
       draft: await this.store.record(draft, {
-        submission: { ...submission, state: 'merged', mergeCommit: pr.merge_commit_sha },
+        submission: merged,
         published: { revision: submission.revision ?? 0, mergedAt: pr.merged_at },
-        // the next publication must replace exactly this version; a submission from before blobs were recorded has none
-        ...(submission.blob ? { upstream: { sha: submission.blob, commit: pr.merge_commit_sha } } : {}),
+        ...(upstream ? { upstream } : {}),
       }),
     };
+  }
+
+  /**
+   * The article version that a merge published, for a submission from before the editor recorded it: the
+   * file in the recorded merge commit, which must be the file on the merged pull request's head. Never the
+   * base branch as it is now. Null when that cannot be confirmed.
+   * @param {GitHub} github @param {string | null} path @param {import('./drafts.js').Submission} submission @param {any} [pr]
+   */
+  async #mergedVersion(github, path, submission, pr) {
+    if (!path || !submission.pr || !submission.mergeCommit) return null;
+    const merged = pr ?? await github.pull(submission.pr);
+    if (!merged.merged || merged.merge_commit_sha !== submission.mergeCommit || merged.base.ref !== this.baseBranch || merged.head.ref !== submission.branch) {
+      return null;
+    }
+    const [published, head] = await Promise.all([github.file(path, submission.mergeCommit), github.file(path, merged.head.sha)]);
+    return published && published.sha === head?.sha ? { sha: published.sha, commit: submission.mergeCommit } : null;
   }
 
   /** @param {string} token @param {string} id */
@@ -411,8 +469,12 @@ export class Publisher {
     const submission = draft.submission;
     // the article changed on the base branch after this draft read or merged it: publishing would undo that change
     const stale = Boolean(draft.upstream && draft.path && (await github.file(draft.path, this.baseBranch))?.sha !== draft.upstream.sha);
+    // or the editor cannot tell which version an older publication merged
+    const unverified = Boolean(draft.published && !draft.upstream);
     const pull = submission?.pr ? { number: submission.pr, url: submission.prUrl, revision: submission.revision } : undefined;
-    if (stale) return { state: 'stale', pull, open: Boolean(pull && submission?.state === 'open'), revision: draft.revision };
+    if (stale || unverified) {
+      return { state: stale ? 'stale' : 'unverified', pull, open: Boolean(pull && submission?.state === 'open'), revision: draft.revision };
+    }
     if (!submission?.pr) return { state: draft.published || draft.source ? 'published' : 'unpublished', revision: draft.revision };
     if (submission.state === 'closed') return { state: 'closed', pull, revision: draft.revision };
     if (submission.state === 'merged') {

@@ -94,7 +94,8 @@ test('a published article previews from its own file, with its address and detai
   const opened = await client.json('/editor/api/published/edit', { method: 'POST', body: { source: legacy.it } });
   const { draft } = opened.data;
   const saved = await client.json(`/editor/api/drafts/${draft.id}`, {
-    method: 'PUT', body: { revision: draft.revision, fields: { ...draft.fields, title: 'Titolo rivisto' } },
+    // a blank line before the text, which the published file did not have
+    method: 'PUT', body: { revision: draft.revision, fields: { ...draft.fields, title: 'Titolo rivisto', body: `\n${draft.fields.body}` } },
   });
   assert.equal(saved.status, 200);
   const response = await client.fetch(`/editor/preview/drafts/${draft.id}`);
