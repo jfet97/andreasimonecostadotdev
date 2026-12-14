@@ -4,7 +4,7 @@ import SiteLayout from '../layouts/SiteLayout.astro';
 import Comments from './Comments.astro';
 import PostList from './PostList.astro';
 import ResponsiveImage from './ResponsiveImage.astro';
-import { isPublished, readMinutes, termPath, termSlug, type Post } from '../lib/content';
+import { isPublished, postPath, readMinutes, termPath, termSlug, type Post } from '../lib/content';
 import { copy, formatDate, languageName, localPath, opposite } from '../lib/site';
 
 interface Props { post: Post; related: Post[]; alternate?: string }
@@ -18,9 +18,11 @@ const firstDepth = Math.min(...sections.map(({ depth }) => depth));
 const draft = !isPublished(post);
 const other = opposite(lang);
 const series = data.series[0];
+// a published Markdown article opens in the private editor from its address, as the site's index lists it
+const editPath = !draft && post.id.endsWith('.md') ? postPath(post) : undefined;
 const relatedId = series ? `${lang === 'it' ? 'vedi-anche-in' : 'see-also-in'}-${termSlug(series)}` : 'related-title';
 ---
-<SiteLayout lang={lang} title={data.title} description={data.description} alternate={alternate} section="writing" image={data.featuredImage} draft={draft}>
+<SiteLayout lang={lang} title={data.title} description={data.description} alternate={alternate} section="writing" image={data.featuredImage} draft={draft} editPath={editPath}>
   <div class="article-page">
     <header class="article-heading">
       <div class="article-links">

@@ -6,9 +6,9 @@ import { draftFile, problems } from './article.js';
 import { Auth, loginCookie, sessionCookie } from './auth.js';
 import { DraftStore } from './drafts.js';
 import { GitHubError, Publisher } from './github.js';
-import { HttpError, cookie, cookies, documentCsp, escapeHtml, readJson, send, sendJson } from './http.js';
+import { HttpError, cookie, cookies, documentCsp, escapeHtml, readForm, readJson, send, sendJson } from './http.js';
 import { PreviewError, Previewer, siteImages } from './preview.js';
-import { publishedArticles, publishedSource } from './published.js';
+import { publishedArticles, publishedPage, publishedSource } from './published.js';
 
 /** @typedef {import('./http.js').Request} Request @typedef {import('./http.js').Response} Response */
 
@@ -39,15 +39,16 @@ const previewCsp = (/** @type {string} */ siteOrigin) => [
 ].join('; ');
 
 // the only routes that another site may link to
-const entryPages = new Set(['/', '/editor', '/editor/', '/editor/auth/login', '/editor/auth/callback']);
+const entryPages = new Set(['/', '/editor', '/editor/', '/editor/auth/login', '/editor/auth/callback', '/editor/auth/signout']);
 
 const signInStyle = `
   :root { color-scheme: light dark; --paper: light-dark(#f8f6f1, #17181a); --ink: light-dark(#23241f, #f3efe7); --accent: light-dark(#533fa1, #c9b8ff); --on-accent: light-dark(#fff, #21183f); }
   body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: var(--paper); color: var(--ink); font: 1rem/1.6 system-ui, sans-serif; }
   main { width: min(28rem, 100% - 2rem); }
   h1 { font: 600 1.75rem/1.2 Georgia, serif; margin: 0 0 1rem; }
-  a.button { display: inline-block; padding: .75rem 1.1rem; border-radius: .4rem; background: var(--accent); color: var(--on-accent); font-weight: 600; text-decoration: none; }
-  a.button:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+  .button { display: inline-block; padding: .75rem 1.1rem; border: 0; border-radius: .4rem; background: var(--accent); color: var(--on-accent); font: inherit; font-weight: 600; text-decoration: none; cursor: pointer; }
+  .quiet { display: inline-block; padding: .75rem .5rem; color: var(--accent); font-weight: 600; }
+  :is(.button, .quiet):focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 `;
 const signInStyleHash = createHash('sha256').update(signInStyle).digest('base64');
 
@@ -68,6 +69,38 @@ ${refresh ? `<meta http-equiv="refresh" content="0; url=${escapeHtml(refresh)}">
 <h1>Site editor</h1>
 <p>${escapeHtml(message)}</p>
 <p><a class="button" href="${escapeHtml(link)}">${escapeHtml(label)}</a></p>
+</main>
+</body>
+</html>
+`;
+}
+
+/**
+ * The confirmation before the owner signs out from the public site. Only this page's own form signs out,
+ * so another page can only bring the owner here.
+ * @param {boolean} signedIn @param {string} page path on the site to return to @param {string} siteOrigin
+ */
+function signOutPage(signedIn, page, siteOrigin) {
+  const back = `<a class="quiet" href="${escapeHtml(`${siteOrigin}${page}`)}">Back to the site</a>`;
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="robots" content="noindex, nofollow">
+<title>Sign out | Site editor</title>
+<style>${signInStyle}</style>
+</head>
+<body>
+<main>
+<h1>Site editor</h1>
+${signedIn ? `<p>Sign out of the site editor? Your drafts stay saved.</p>
+<form method="post" action="/editor/auth/signout">
+<input type="hidden" name="return" value="${escapeHtml(page)}">
+<button class="button" type="submit">Sign out</button> ${back}
+</form>` : `<p>You are not signed in to the site editor.</p>
+<p>${back}</p>`}
 </main>
 </body>
 </html>
@@ -106,6 +139,22 @@ export async function createEditor(config) {
     requiredCheck: config.requiredCheck, releaseCheck: config.releaseCheck,
   });
   const host = new URL(config.origin).host;
+  const endSession = [cookie(sessionCookie, '', { maxAge: 0, sameSite: 'Strict' }), cookie(loginCookie, '', { maxAge: 0, sameSite: 'Lax' })];
+
+  /**
+   * A page of the public site to return to after signing out: a path on the configured site origin, or
+   * its homepage. Nothing else, so the editor never redirects elsewhere.
+   * @param {string | null | undefined} value @returns {string}
+   */
+  function sitePage(value) {
+    if (!value || value.length > 300 || !value.startsWith('/') || /[\\\p{Cc}]/u.test(value)) return '/';
+    try {
+      const target = new URL(value, config.siteOrigin);
+      return target.origin === config.siteOrigin ? target.pathname : '/';
+    } catch {
+      return '/';
+    }
+  }
 
   /** @param {Request} req @param {Response} res */
   async function route(req, res) {
@@ -116,6 +165,8 @@ export async function createEditor(config) {
     if (path === '/healthz' && method === 'GET') return send(res, 200, { 'Content-Type': 'text/plain' }, 'ok\n');
     // the editor answers only on its own origin, where its cookies and checks apply
     if (req.headers.host !== host) throw new HttpError(421, 'This host does not serve the editor.');
+    // the public site's header asks whether the owner is signed in, with checks of its own
+    if (path === '/editor/api/session-hint') return sendSessionHint(req, res, method);
 
     // resource isolation: other sites may only navigate to the entry pages
     const site = req.headers['sec-fetch-site'];
@@ -155,15 +206,30 @@ export async function createEditor(config) {
       }, html);
     }
 
+    // signing out from the public site: a page that asks first, and its form, which returns to the site
+    if (path === '/editor/auth/signout' && method === 'GET') {
+      return send(res, 200, {
+        'Content-Type': 'text/html; charset=utf-8',
+        // the form's answer redirects to the site, which form-action must allow
+        'Content-Security-Policy': documentCsp(signInStyleHash).replace("form-action 'self'", `form-action 'self' ${config.siteOrigin}`),
+        // under no-referrer, browsers send the form with Origin: null; this keeps the editor's origin and tells the site nothing
+        'Referrer-Policy': 'same-origin',
+      }, signOutPage(Boolean(session), sitePage(url.searchParams.get('return')), config.siteOrigin));
+    }
+    if (path === '/editor/auth/signout' && method === 'POST') {
+      const page = sitePage((await readForm(req)).get('return'));
+      const ended = auth.end(jar.get(sessionCookie));
+      if (ended) await auth.revoke(ended.token);
+      return send(res, 303, { Location: `${config.siteOrigin}${page}`, 'Set-Cookie': endSession });
+    }
+
     if (!session) throw new HttpError(401, 'Sign in to use the editor.');
 
     if (path === '/editor/auth/logout' && method === 'POST') {
       const ended = auth.end(jar.get(sessionCookie));
       if (ended) await auth.revoke(ended.token);
       // only the editor's own cookies: other sites under the same domain keep theirs
-      return sendJson(res, 200, { ok: true }, {
-        'Set-Cookie': [cookie(sessionCookie, '', { maxAge: 0, sameSite: 'Strict' }), cookie(loginCookie, '', { maxAge: 0, sameSite: 'Lax' })],
-      });
+      return sendJson(res, 200, { ok: true }, { 'Set-Cookie': endSession });
     }
 
     const asset = /^\/editor\/assets\/([\w.-]+)$/.exec(path);
@@ -190,8 +256,10 @@ export async function createEditor(config) {
       return sendJson(res, 200, { site: config.siteOrigin, posts: await publishedArticles(config.siteOrigin) });
     }
     if (path === '/editor/api/published/edit' && method === 'POST') {
-      const { source } = (await readJson(req)) ?? {};
-      const article = await publishedSource(config.siteOrigin, source);
+      // a file name from the published list, or an article address from the site's Edit link
+      const { source, path: page } = (await readJson(req)) ?? {};
+      if (source !== undefined && page !== undefined) throw new HttpError(400, 'Choose one article.');
+      const article = page === undefined ? await publishedSource(config.siteOrigin, source) : await publishedPage(config.siteOrigin, page);
       const { draft, reused } = await publisher.edit(session.token, article);
       return sendJson(res, reused ? 200 : 201, { draft, reused });
     }
@@ -230,6 +298,25 @@ export async function createEditor(config) {
     }
 
     throw new HttpError(404, 'Not found.');
+  }
+
+  /**
+   * Tells the public site's header whether the owner is signed in, and nothing else. Only the site's exact
+   * origin may read the answer, from a script's credentialed simple GET; any other origin, method or kind
+   * of request is refused without CORS headers. It changes nothing.
+   * @param {Request} req @param {Response} res @param {string} method
+   */
+  function sendSessionHint(req, res, method) {
+    const vary = { Vary: 'Origin, Cookie, Sec-Fetch-Site, Sec-Fetch-Mode, Sec-Fetch-Dest' };
+    if (method !== 'GET') return sendJson(res, 405, { error: 'Use GET.' }, { ...vary, Allow: 'GET' });
+    // what a browser reports for a script's fetch from a page of another origin on the same site
+    const fetchedBy = (/** @type {string} */ name, /** @type {string} */ expected) => req.headers[name] === undefined || req.headers[name] === expected;
+    if (req.headers.origin !== config.siteOrigin || !fetchedBy('sec-fetch-site', 'same-site') || !fetchedBy('sec-fetch-mode', 'cors')
+      || !fetchedBy('sec-fetch-dest', 'empty')) {
+      return sendJson(res, 403, { error: 'Request refused.' }, vary);
+    }
+    const signedIn = Boolean(auth.session(cookies(req).get(sessionCookie)));
+    sendJson(res, 200, { signedIn }, { ...vary, 'Access-Control-Allow-Origin': config.siteOrigin, 'Access-Control-Allow-Credentials': 'true' });
   }
 
   /** @param {Response} res @param {number} status @param {string} message @param {string[]} [setCookie] */

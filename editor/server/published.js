@@ -85,3 +85,17 @@ export async function publishedSource(siteOrigin, source) {
   if (!entry) throw new HttpError(404, 'The site does not list this article as published. Reload the list.');
   return { ...entry, file: `content/posts/${source}` };
 }
+
+/**
+ * The published article at this address on the site, such as /it/posts/some-slug/, as the site lists it now.
+ * The site's own index gives its file name, which must be a Markdown file in content/posts.
+ * @param {string} siteOrigin @param {unknown} path
+ * @returns {Promise<IndexEntry & { file: string }>}
+ */
+export async function publishedPage(siteOrigin, path) {
+  if (typeof path !== 'string' || path.length > 300 || !articlePath.test(path)) throw new HttpError(400, 'Open an article page of the site.');
+  const entry = (await readIndex(siteOrigin)).find((post) => post.path === path);
+  if (!entry) throw new HttpError(404, 'The site does not list this article as published. Reload the list.');
+  if (!entry.source) throw new HttpError(422, 'The site does not give the file of this article yet. Try again after the site updates.');
+  return publishedSource(siteOrigin, entry.source);
+}

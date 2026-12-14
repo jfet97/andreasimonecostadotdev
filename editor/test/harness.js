@@ -54,8 +54,12 @@ async function startSite() {
   return site;
 }
 
-/** Starts a fake GitHub and the editor on loopback ports, with private folders under the system temp folder. */
-export async function startEditor() {
+/**
+ * Starts a fake GitHub and the editor on loopback ports, with private folders under the system temp folder.
+ * A test that serves the editor and the site on public origins of its own gives them here.
+ * @param {{ origin?: string, siteOrigin?: string }} [origins]
+ */
+export async function startEditor(origins = {}) {
   const folder = await mkdtemp(join(tmpdir(), 'site-editor-test-'));
   const secretFile = join(folder, 'client-secret');
   await writeFile(secretFile, `${clientSecret}\n`, { mode: 0o600 });
@@ -68,7 +72,8 @@ export async function startEditor() {
   let handler = (_req, res) => void res.end();
   const server = createServer((req, res) => handler(req, res));
   await new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(undefined)));
-  const origin = `http://127.0.0.1:${/** @type {import('node:net').AddressInfo} */ (server.address()).port}`;
+  const address = `http://127.0.0.1:${/** @type {import('node:net').AddressInfo} */ (server.address()).port}`;
+  const origin = origins.origin ?? address;
   const env = {
     EDITOR_PUBLIC_ORIGIN: origin,
     EDITOR_OWNER_ID: String(owner.id),
@@ -79,13 +84,15 @@ export async function startEditor() {
     EDITOR_TMP_DIR: join(folder, 'tmp'),
     EDITOR_GITHUB_URL: github.url,
     EDITOR_GITHUB_API_URL: github.url,
-    EDITOR_SITE_ORIGIN: site.url,
+    EDITOR_SITE_ORIGIN: origins.siteOrigin ?? site.url,
   };
   const start = async () => { handler = await createEditor(loadConfig(env)); };
   await start();
 
   return {
     origin,
+    /** where the editor listens */
+    address,
     github,
     site,
     folder,
@@ -140,6 +147,7 @@ export class Client {
   /**
    * @param {string} path
    * @param {{ method?: string, body?: unknown, headers?: Record<string, string>, site?: string | null }} [options]
+   * a URLSearchParams body is sent as a form, any other as JSON
    */
   async fetch(path, { method = 'GET', body, headers = {}, site = 'same-origin' } = {}) {
     const response = await send(new URL(path, this.origin), {
@@ -148,10 +156,10 @@ export class Client {
         ...(this.jar.size ? { Cookie: [...this.jar].map(([name, value]) => `${name}=${value}`).join('; ') } : {}),
         ...(site ? { 'Sec-Fetch-Site': site } : {}),
         ...(method === 'GET' ? {} : { Origin: this.origin }),
-        ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
+        ...(body === undefined ? {} : { 'Content-Type': body instanceof URLSearchParams ? 'application/x-www-form-urlencoded' : 'application/json' }),
         ...headers,
       },
-      body: body === undefined ? undefined : JSON.stringify(body),
+      body: body === undefined ? undefined : body instanceof URLSearchParams ? String(body) : JSON.stringify(body),
     });
     for (const line of response.headers.getSetCookie()) {
       const [pair] = line.split(';');

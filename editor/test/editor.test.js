@@ -196,6 +196,164 @@ describe('drafts', () => {
   });
 });
 
+describe('the public site header', () => {
+  /** The headers of a script's fetch from a page of the site, which is another origin on the same site. */
+  const fromSite = () => ({ Origin: editor.site.url, 'Sec-Fetch-Mode': 'cors', 'Sec-Fetch-Dest': 'empty' });
+  /** @param {import('./harness.js').Client} client @param {Record<string, string>} [headers] @param {string} [method] */
+  const hint = (client, headers = fromSite(), method = 'GET') => client.fetch('/editor/api/session-hint', { method, site: 'same-site', headers });
+  /** @param {import('./harness.js').Client} client */
+  const signedIn = async (client) => (await client.json('/editor/api/session')).status === 200;
+
+  test('the session hint tells only the site whether the owner is signed in, and nothing else', async () => {
+    const client = editor.client();
+    for (const expected of [false, true]) {
+      if (expected) await client.signIn(owner.login);
+      const response = await hint(client);
+      assert.equal(response.status, 200);
+      assert.deepEqual(await response.json(), { signedIn: expected });
+      assert.equal(response.headers.get('access-control-allow-origin'), editor.site.url);
+      assert.equal(response.headers.get('access-control-allow-credentials'), 'true');
+      assert.match(response.headers.get('vary') ?? '', /(^|, )Origin(,|$)/);
+      assert.match(response.headers.get('vary') ?? '', /Cookie/);
+      assert.equal(response.headers.get('cache-control'), 'no-store');
+      assert.deepEqual(response.headers.getSetCookie(), [], 'the hint never sets or renews a cookie');
+      for (const name of ['access-control-allow-methods', 'access-control-allow-headers', 'access-control-expose-headers']) {
+        assert.equal(response.headers.get(name), null, name);
+      }
+    }
+    // a browser without Fetch Metadata still sends the origin
+    const older = await client.fetch('/editor/api/session-hint', { site: null, headers: { Origin: editor.site.url } });
+    assert.deepEqual(await older.json(), { signedIn: true });
+    const forged = editor.client();
+    forged.jar.set('__Host-editor-session', 'forged');
+    assert.deepEqual(await (await hint(forged)).json(), { signedIn: false });
+  });
+
+  test('the session hint refuses every other origin, method and kind of request', async () => {
+    const client = editor.client();
+    await client.signIn(owner.login);
+    /** @type {Record<string, string>[]} */
+    const refused = [
+      { Origin: 'https://attacker.test', 'Sec-Fetch-Mode': 'cors', 'Sec-Fetch-Dest': 'empty' },
+      { Origin: 'null', 'Sec-Fetch-Mode': 'cors', 'Sec-Fetch-Dest': 'empty' },
+      { Origin: editor.origin, 'Sec-Fetch-Mode': 'cors', 'Sec-Fetch-Dest': 'empty' },
+      { Origin: `${editor.site.url}.attacker.test`, 'Sec-Fetch-Mode': 'cors', 'Sec-Fetch-Dest': 'empty' },
+      { Origin: editor.site.url.replace('http:', 'https:'), 'Sec-Fetch-Mode': 'cors', 'Sec-Fetch-Dest': 'empty' },
+      { 'Sec-Fetch-Mode': 'cors', 'Sec-Fetch-Dest': 'empty' },
+      { ...fromSite(), 'Sec-Fetch-Mode': 'navigate', 'Sec-Fetch-Dest': 'document' },
+      { ...fromSite(), 'Sec-Fetch-Mode': 'no-cors', 'Sec-Fetch-Dest': 'script' },
+      { ...fromSite(), 'Sec-Fetch-Dest': 'iframe' },
+    ];
+    for (const headers of refused) {
+      const response = await hint(client, headers);
+      assert.equal(response.status, 403, JSON.stringify(headers));
+      assert.equal(response.headers.get('access-control-allow-origin'), null);
+      assert.doesNotMatch(await response.text(), /signedIn/);
+    }
+    for (const site of ['cross-site', 'same-origin', 'none']) {
+      const response = await client.fetch('/editor/api/session-hint', { site, headers: fromSite() });
+      assert.equal(response.status, 403, site);
+      assert.equal(response.headers.get('access-control-allow-origin'), null);
+    }
+    for (const method of ['POST', 'OPTIONS', 'PUT', 'DELETE', 'HEAD']) {
+      const response = await hint(client, { ...fromSite(), 'Access-Control-Request-Method': 'GET' }, method);
+      assert.equal(response.status, 405, method);
+      assert.equal(response.headers.get('allow'), 'GET');
+      assert.equal(response.headers.get('access-control-allow-origin'), null);
+    }
+    assert.ok(await signedIn(client), 'none of it ends the session');
+  });
+
+  test('signing out from the site asks first, and only the editor\'s own form ends the session', async () => {
+    const { github, site } = editor;
+    const client = editor.client();
+    await client.signIn(owner.login);
+    const draft = await newDraft(client);
+    const navigation = { 'Sec-Fetch-Mode': 'navigate', 'Sec-Fetch-Dest': 'document' };
+
+    // the Sign out link of a page of the site opens a page that asks
+    const page = await client.fetch('/editor/auth/signout?return=/it/posts/una-%22prova%22/', { site: 'same-site', headers: navigation });
+    assert.equal(page.status, 200);
+    assert.deepEqual(page.headers.getSetCookie(), []);
+    const html = await page.text();
+    assert.match(html, /<form method="post" action="\/editor\/auth\/signout">/);
+    assert.match(html, /name="return" value="\/it\/posts\/una-%22prova%22\/"/);
+    assert.ok(html.includes(`href="${site.url}/it/posts/una-%22prova%22/"`));
+    assert.match(page.headers.get('content-security-policy') ?? '', new RegExp(`form-action 'self' ${site.url};`));
+    assert.match(page.headers.get('content-security-policy') ?? '', /frame-ancestors 'none'/);
+    assert.equal(page.headers.get('x-frame-options'), 'DENY');
+    assert.equal(page.headers.get('referrer-policy'), 'same-origin', 'its form sends the editor\'s origin');
+    assert.ok(await signedIn(client), 'opening the page changes nothing');
+
+    // a page of the site, a page of another site or a request without an origin cannot sign out
+    const form = new URLSearchParams({ return: '/' });
+    for (const [label, options] of /** @type {const} */ ([
+      ['a form of the site', { site: 'same-site', headers: { Origin: site.url, ...navigation } }],
+      ['a script of the site', { site: 'same-site', headers: { Origin: site.url, 'Sec-Fetch-Mode': 'cors', 'Sec-Fetch-Dest': 'empty' } }],
+      ['a form of another site', { site: 'cross-site', headers: { Origin: 'https://attacker.test', ...navigation } }],
+      ['no origin', { site: 'same-origin', headers: { Origin: '' } }],
+      ['an opaque origin', { site: 'same-origin', headers: { Origin: 'null' } }],
+    ])) {
+      const response = await client.fetch('/editor/auth/signout', { method: 'POST', body: form, ...options });
+      assert.equal(response.status, 403, label);
+      assert.deepEqual(response.headers.getSetCookie(), [], label);
+    }
+    assert.equal((await client.fetch('/editor/auth/signout', { method: 'POST', body: { return: '/' } })).status, 415, 'only a form');
+    assert.ok(await signedIn(client));
+
+    const revoked = github.revoked.length;
+    const out = await client.fetch('/editor/auth/signout', { method: 'POST', body: new URLSearchParams({ return: '/it/posts/una-%22prova%22/' }) });
+    assert.equal(out.status, 303);
+    assert.equal(out.headers.get('location'), `${site.url}/it/posts/una-%22prova%22/`);
+    assert.deepEqual(out.headers.getSetCookie().map((line) => line.split('=')[0]).sort(), ['__Host-editor-login', '__Host-editor-session']);
+    assert.equal(github.revoked.length, revoked + 1, 'the GitHub token is revoked');
+    assert.equal(await signedIn(client), false);
+    assert.deepEqual(await (await hint(client)).json(), { signedIn: false });
+
+    // the drafts stay for the next sign-in
+    await client.signIn(owner.login);
+    assert.ok((await client.json('/editor/api/drafts')).data.drafts.some((/** @type {{ id: string }} */ item) => item.id === draft.id));
+
+    // signed out, the page only links back
+    const anonymous = editor.client();
+    const plain = await (await anonymous.fetch('/editor/auth/signout', { site: 'same-site', headers: navigation })).text();
+    assert.doesNotMatch(plain, /<form/);
+    assert.ok(plain.includes(`href="${site.url}/"`));
+  });
+
+  test('signing out returns only to a page of the site, or its homepage', async () => {
+    const { site } = editor;
+    const client = editor.client();
+    const cases = {
+      '/posts/x/': '/posts/x/',
+      '/posts/x/?q=1#top': '/posts/x/',
+      '/posts/../it/': '/it/',
+      '/%2F%2Fattacker.test/': '/%2F%2Fattacker.test/',
+      '//attacker.test/': '/',
+      '/\\attacker.test/': '/',
+      '\\\\attacker.test/': '/',
+      'https://attacker.test/': '/',
+      [`${site.url}/posts/x/`]: '/',
+      'javascript:alert(1)': '/',
+      'posts/x/': '/',
+      '/posts/x/\r\nSet-Cookie: a=b': '/',
+      '/\tposts/': '/',
+      [`/${'a'.repeat(300)}`]: '/',
+      '': '/',
+    };
+    for (const [value, expected] of Object.entries(cases)) {
+      const out = await client.fetch('/editor/auth/signout', { method: 'POST', body: new URLSearchParams({ return: value }) });
+      assert.equal(out.status, 303, JSON.stringify(value));
+      assert.equal(out.headers.get('location'), `${site.url}${expected}`, JSON.stringify(value));
+      const page = await (await client.fetch(`/editor/auth/signout?return=${encodeURIComponent(value)}`, { site: 'none' })).text();
+      assert.ok(page.includes(`href="${site.url}${expected}"`), JSON.stringify(value));
+    }
+    assert.equal((await client.fetch('/editor/auth/signout', { method: 'POST', body: new URLSearchParams() })).headers.get('location'), `${site.url}/`);
+    const large = new URLSearchParams({ return: '/', padding: 'x'.repeat(5000) });
+    assert.equal((await client.fetch('/editor/auth/signout', { method: 'POST', body: large })).status, 413);
+  });
+});
+
 describe('published articles', () => {
   test('come from the site index, in both languages, with links on the site only', async () => {
     const { site } = editor;
@@ -853,6 +1011,40 @@ describe('editing published articles', () => {
     serve({ posts: [...publishedIndex.posts, { ...publishedIndex.posts[0], source: '../outside.md' }] });
     assert.equal((await open(client, legacy.it)).status, 502, 'an index with a bad file name is refused as a whole');
 
+    assert.equal((await client.json('/editor/api/drafts')).data.drafts.length, drafts, 'no draft was made');
+    assert.equal(github.writes.length, writes, 'nothing was written to GitHub');
+  });
+
+  test('opens a published article from its address on the site, as the page\'s Edit link gives it', async () => {
+    const { github } = editor;
+    /** @param {import('./harness.js').Client} client @param {unknown} path */
+    const openPage = (client, path) => client.json('/editor/api/published/edit', { method: 'POST', body: { path } });
+    const [it, mdx, en] = publishedIndex.posts;
+    assert.equal((await openPage(editor.client(), en.path)).status, 401);
+    const client = editor.client();
+    await client.signIn(owner.login);
+    const writes = github.writes.length;
+
+    // the same draft as the published list opens, from the same file
+    for (const [entry, name] of /** @type {const} */ ([[en, legacy.en], [it, legacy.it]])) {
+      const byPage = await openPage(client, entry.path);
+      assert.ok([200, 201].includes(byPage.status), entry.path);
+      assert.equal(byPage.data.draft.path, `content/posts/${name}`);
+      const bySource = await open(client, name);
+      assert.equal(bySource.status, 200);
+      assert.deepEqual(bySource.data.draft, byPage.data.draft);
+    }
+
+    const drafts = (await client.json('/editor/api/drafts')).data.drafts.length;
+    for (const path of ['/posts/../.github/', 'posts/x/', '/posts/x', '/posts/x/?y=1', '/posts/x/#y', '/editor/', '/posts/a/b/', `${editor.site.url}${en.path}`, '/posts/ x/', '', 42, null, [en.path]]) {
+      assert.equal((await openPage(client, path)).status, 400, JSON.stringify(path));
+    }
+    assert.equal((await client.json('/editor/api/published/edit', { method: 'POST', body: { source: legacy.en, path: en.path } })).status, 400, 'one article at a time');
+    assert.equal((await openPage(client, mdx.path)).status, 422, 'MDX is not edited here');
+    assert.equal((await openPage(client, '/posts/not-listed/')).status, 404);
+    assert.equal((await openPage(client, en.path.replace('/posts/', '/it/posts/'))).status, 404, 'the address names the language');
+    serve({ posts: [{ ...en, source: undefined }] });
+    assert.equal((await openPage(client, en.path)).status, 422, 'an older site build gives no file name');
     assert.equal((await client.json('/editor/api/drafts')).data.drafts.length, drafts, 'no draft was made');
     assert.equal(github.writes.length, writes, 'nothing was written to GitHub');
   });
