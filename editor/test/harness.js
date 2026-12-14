@@ -1,0 +1,154 @@
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { createServer, request } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createEditor } from '../server/app.js';
+import { loadConfig } from '../server/config.js';
+import { startGitHub } from './github-stub.js';
+
+export const owner = { id: 4242, login: 'owner' };
+export const other = { id: 999, login: 'mallory' };
+const repository = 'site-owner/site';
+const clientId = 'Iv1.test';
+const clientSecret = 'test-client-secret';
+
+/** Starts a fake GitHub and the editor on loopback ports, with private folders under the system temp folder. */
+export async function startEditor() {
+  const folder = await mkdtemp(join(tmpdir(), 'site-editor-test-'));
+  const secretFile = join(folder, 'client-secret');
+  await writeFile(secretFile, `${clientSecret}\n`, { mode: 0o600 });
+  const github = await startGitHub({ clientId, clientSecret, repository, users: { owner, other } });
+
+  /** @type {(req: import('node:http').IncomingMessage, res: import('node:http').ServerResponse) => void} */
+  let handler = (_req, res) => void res.end();
+  const server = createServer((req, res) => handler(req, res));
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(undefined)));
+  const origin = `http://127.0.0.1:${/** @type {import('node:net').AddressInfo} */ (server.address()).port}`;
+  const env = {
+    EDITOR_PUBLIC_ORIGIN: origin,
+    EDITOR_OWNER_ID: String(owner.id),
+    EDITOR_GITHUB_CLIENT_ID: clientId,
+    EDITOR_GITHUB_CLIENT_SECRET_FILE: secretFile,
+    EDITOR_REPOSITORY: repository,
+    EDITOR_DATA_DIR: join(folder, 'data'),
+    EDITOR_TMP_DIR: join(folder, 'tmp'),
+    EDITOR_GITHUB_URL: github.url,
+    EDITOR_GITHUB_API_URL: github.url,
+  };
+  const start = async () => { handler = await createEditor(loadConfig(env)); };
+  await start();
+
+  return {
+    origin,
+    github,
+    folder,
+    /** a new editor process on the same data folder: drafts stay, sessions do not */
+    restart: start,
+    client: () => new Client(origin, github.url),
+    async close() {
+      await new Promise((resolve) => server.close(() => resolve(undefined)));
+      await github.close();
+      await rm(folder, { recursive: true, force: true });
+    },
+  };
+}
+
+/**
+ * An HTTP request with exactly the given headers. Node's fetch adds its own Fetch Metadata headers.
+ * @param {URL} url @param {{ method: string, headers: Record<string, string>, body?: string }} options
+ * @returns {Promise<{ status: number, headers: Headers, text(): Promise<string>, json(): Promise<any> }>}
+ */
+function send(url, { method, headers, body }) {
+  return new Promise((resolve, reject) => {
+    const length = body === undefined ? {} : { 'Content-Length': String(Buffer.byteLength(body)) };
+    const req = request(url, { method, headers: { ...headers, ...length } }, (res) => {
+      const chunks = /** @type {Buffer[]} */ ([]);
+      res.on('data', (chunk) => chunks.push(chunk));
+      res.on('end', () => {
+        const text = Buffer.concat(chunks).toString('utf8');
+        const received = new Headers();
+        for (const [name, value] of Object.entries(res.headers)) {
+          for (const item of Array.isArray(value) ? value : value === undefined ? [] : [value]) received.append(name, item);
+        }
+        resolve({ status: res.statusCode ?? 0, headers: received, text: async () => text, json: async () => JSON.parse(text) });
+      });
+    });
+    req.on('error', reject);
+    req.end(body);
+  });
+}
+
+/** A browser stand-in: keeps cookies and sends the Origin and Fetch Metadata headers a same-origin page sends. */
+export class Client {
+  /** @type {Map<string, string>} */
+  jar = new Map();
+
+  /** @param {string} origin @param {string} githubUrl */
+  constructor(origin, githubUrl) {
+    this.origin = origin;
+    this.githubUrl = githubUrl;
+  }
+
+  /**
+   * @param {string} path
+   * @param {{ method?: string, body?: unknown, headers?: Record<string, string>, site?: string | null }} [options]
+   */
+  async fetch(path, { method = 'GET', body, headers = {}, site = 'same-origin' } = {}) {
+    const response = await send(new URL(path, this.origin), {
+      method,
+      headers: {
+        ...(this.jar.size ? { Cookie: [...this.jar].map(([name, value]) => `${name}=${value}`).join('; ') } : {}),
+        ...(site ? { 'Sec-Fetch-Site': site } : {}),
+        ...(method === 'GET' ? {} : { Origin: this.origin }),
+        ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
+        ...headers,
+      },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    for (const line of response.headers.getSetCookie()) {
+      const [pair] = line.split(';');
+      const index = pair.indexOf('=');
+      const name = pair.slice(0, index);
+      const value = pair.slice(index + 1);
+      if (/max-age=0/i.test(line)) this.jar.delete(name);
+      else this.jar.set(name, value);
+    }
+    return response;
+  }
+
+  /** @param {string} path @param {Parameters<Client['fetch']>[1]} [options] */
+  async json(path, options) {
+    const response = await this.fetch(path, options);
+    return { status: response.status, data: await response.json() };
+  }
+
+  /**
+   * Runs the sign-in as a browser would: editor, GitHub's consent page, then the callback.
+   * @param {string} login account the fake GitHub signs in
+   */
+  async signIn(login) {
+    const start = await this.fetch('/editor/auth/login', { site: 'none', headers: { 'Sec-Fetch-Mode': 'navigate', 'Sec-Fetch-Dest': 'document' } });
+    const authorize = new URL(/** @type {string} */ (start.headers.get('location')));
+    authorize.searchParams.set('as', login);
+    const consent = await fetch(authorize, { redirect: 'manual' });
+    const callback = new URL(/** @type {string} */ (consent.headers.get('location')));
+    return this.fetch(callback.pathname + callback.search, {
+      site: 'cross-site', headers: { 'Sec-Fetch-Mode': 'navigate', 'Sec-Fetch-Dest': 'document' },
+    });
+  }
+}
+
+/** @returns {import('../server/article.js').Fields} */
+export const article = (overrides = {}) => ({
+  title: 'Folding "lists" safely',
+  description: 'A short note.',
+  lang: 'en',
+  slug: 'folding-lists-safely',
+  date: '2026-12-14',
+  translation: '',
+  series: [],
+  categories: ['typescript'],
+  tags: ['folds', 'types'],
+  body: '## Introduction\n\nSome text.\n\n```ts\nconst sum = [1, 2].reduce((a, b) => a + b, 0);\n```\n',
+  ...overrides,
+});

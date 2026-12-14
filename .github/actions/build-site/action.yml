@@ -20,6 +20,8 @@ runs:
       shell: bash
     - run: npm run check
       shell: bash
+    - run: npm run test:editor
+      shell: bash
     - run: npm run build
       shell: bash
     - name: Build and verify the ARM64 image

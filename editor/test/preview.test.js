@@ -1,0 +1,89 @@
+import assert from 'node:assert/strict';
+import { after, before, test } from 'node:test';
+import { article, owner, startEditor } from './harness.js';
+
+// renders with the site's real Astro build and Mermaid pipeline, so it needs Playwright's Chromium
+/** @type {Awaited<ReturnType<typeof startEditor>>} */
+let editor;
+before(async () => { editor = await startEditor(); });
+after(() => editor.close());
+
+const body = `## Diagram
+
+\`\`\`mermaid
+flowchart LR
+  accTitle: Writing flow
+  accDescr: A draft becomes a pull request.
+  Draft --> Pull[Pull request] --> Site
+\`\`\`
+
+## Code
+
+\`\`\`ts
+const answer: number = 42;
+\`\`\`
+
+<script>window.parent.document.title = 'escaped';</script>
+`;
+
+/** @param {import('./harness.js').Client} client @param {Partial<import('../server/article.js').Fields>} fields */
+async function draftWith(client, fields) {
+  const created = await client.json('/editor/api/drafts', { method: 'POST' });
+  const saved = await client.json(`/editor/api/drafts/${created.data.draft.id}`, {
+    method: 'PUT', body: { revision: created.data.draft.revision, fields: article(fields) },
+  });
+  return saved.data.draft;
+}
+
+test('the preview is the site article page, with diagrams and highlighted code, and runs no script', { timeout: 180_000 }, async () => {
+  const client = editor.client();
+  await client.signIn(owner.login);
+  const draft = await draftWith(client, { title: 'Preview check', slug: 'preview-check', body });
+
+  const response = await client.fetch(`/editor/preview/drafts/${draft.id}?theme=dark`, {
+    headers: { 'Sec-Fetch-Mode': 'navigate', 'Sec-Fetch-Dest': 'iframe' },
+  });
+  const html = await response.text();
+  assert.equal(response.status, 200, html);
+  const csp = response.headers.get('content-security-policy') ?? '';
+  assert.match(csp, /^sandbox allow-same-origin;/);
+  assert.match(csp, /default-src 'none'/);
+  assert.doesNotMatch(csp, /script-src/, 'no script source is allowed');
+  assert.equal(response.headers.get('x-frame-options'), 'SAMEORIGIN');
+
+  assert.match(html, /^<!DOCTYPE html><html data-theme="dark" lang="en">/i);
+  assert.match(html, /<div class="article-page">/);
+  assert.match(html, /<h1>Preview check<\/h1>/);
+  assert.match(html, /class="contents"[\s\S]*href="#diagram"/, 'two sections give a table of contents');
+  assert.match(html, /<link rel="canonical" href="https:\/\/andreasimonecosta\.dev\/posts\/preview-check\/">/);
+  assert.match(html, /class="mermaid-diagram"[^>]*aria-label="Writing flow"/);
+  assert.match(html, /<img class="mermaid-light" src="data:image\/svg\+xml,/);
+  assert.match(html, /<img class="mermaid-dark" src="data:image\/svg\+xml,/);
+  assert.match(html, /<pre class="astro-code[^"]*"[^>]*data-language="ts">/);
+  assert.match(html, /--shiki-dark:/);
+
+  const stylesheet = /<link rel="stylesheet" href="(\/editor\/preview\/_astro\/[^"]+\.css)">/.exec(html);
+  assert.ok(stylesheet, 'the page links the site stylesheet');
+  const css = await client.fetch(stylesheet[1]);
+  assert.equal(css.status, 200);
+  assert.equal(css.headers.get('content-type'), 'text/css; charset=utf-8');
+  const font = /url\((\/editor\/preview\/_astro\/[^)]+\.woff2)\)/.exec(await css.text());
+  assert.ok(font, 'the stylesheet uses the site fonts');
+  assert.equal((await client.fetch(font[1])).status, 200);
+  assert.equal((await editor.client().fetch(stylesheet[1])).status, 401, 'assets need the session too');
+  assert.equal((await editor.client().fetch(`/editor/preview/drafts/${draft.id}`)).status, 401);
+});
+
+test('a broken diagram or field shows why the preview failed', { timeout: 180_000 }, async () => {
+  const client = editor.client();
+  await client.signIn(owner.login);
+  const broken = await draftWith(client, { slug: 'broken-diagram', body: '```mermaid\nflowchart LR\n  A --> \n```\n' });
+  const response = await client.fetch(`/editor/preview/drafts/${broken.id}`);
+  assert.equal(response.status, 422);
+  assert.match(await response.text(), /Invalid Mermaid diagram/);
+
+  const invalid = await draftWith(client, { slug: 'not a slug' });
+  const page = await client.fetch(`/editor/preview/drafts/${invalid.id}`);
+  assert.equal(page.status, 422);
+  assert.match(await page.text(), /letters, digits and hyphens/);
+});

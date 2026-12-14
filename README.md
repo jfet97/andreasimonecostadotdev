@@ -19,3 +19,5 @@ A fenced `mermaid` code block renders as a diagram that follows the site theme. 
 Run `npm run check` to check the project, `npm test` to test the scripts and `npm run build` to generate the static site.
 
 Article comments use Utterances until the switch to Remark42 described in [deploy/comments.md](deploy/comments.md).
+
+The site owner can also write, preview and publish articles in the browser at `/editor/`. See [editor/README.md](editor/README.md) for how it works and how to provision it.

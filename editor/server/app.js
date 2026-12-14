@@ -1,0 +1,262 @@
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
+import { extname } from 'node:path';
+import { articleFile, problems } from './article.js';
+import { Auth, loginCookie, sessionCookie } from './auth.js';
+import { DraftStore } from './drafts.js';
+import { GitHubError, Publisher } from './github.js';
+import { HttpError, cookie, cookies, documentCsp, escapeHtml, readJson, send, sendJson } from './http.js';
+import { PreviewError, Previewer } from './preview.js';
+
+/** @typedef {import('./http.js').Request} Request @typedef {import('./http.js').Response} Response */
+
+const app = (/** @type {string} */ name) => readFileSync(new URL(`../app/${name}`, import.meta.url));
+const shell = app('index.html');
+const assets = new Map([
+  ['editor.js', { body: app('editor.js'), type: 'text/javascript; charset=utf-8' }],
+  ['editor.css', { body: app('editor.css'), type: 'text/css; charset=utf-8' }],
+]);
+const previewTypes = new Map([
+  ['.css', 'text/css; charset=utf-8'], ['.js', 'text/javascript; charset=utf-8'], ['.woff2', 'font/woff2'],
+  ['.png', 'image/png'], ['.webp', 'image/webp'], ['.jpg', 'image/jpeg'], ['.svg', 'image/svg+xml'],
+]);
+
+// the preview runs no script at all and can only load same-origin styles, fonts and images
+const previewCsp = [
+  'sandbox allow-same-origin',
+  "default-src 'none'",
+  "style-src 'self' 'unsafe-inline'",
+  "font-src 'self'",
+  "img-src 'self' data: https:",
+  "base-uri 'none'",
+  "form-action 'none'",
+  "frame-ancestors 'self'",
+].join('; ');
+
+// the only routes that another site may link to
+const entryPages = new Set(['/editor', '/editor/', '/editor/auth/login', '/editor/auth/callback']);
+
+const signInStyle = `
+  :root { color-scheme: light dark; --paper: light-dark(#f8f6f1, #17181a); --ink: light-dark(#23241f, #f3efe7); --accent: light-dark(#533fa1, #c9b8ff); --on-accent: light-dark(#fff, #21183f); }
+  body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: var(--paper); color: var(--ink); font: 1rem/1.6 system-ui, sans-serif; }
+  main { width: min(28rem, 100% - 2rem); }
+  h1 { font: 600 1.75rem/1.2 Georgia, serif; margin: 0 0 1rem; }
+  a.button { display: inline-block; padding: .75rem 1.1rem; border-radius: .4rem; background: var(--accent); color: var(--on-accent); font-weight: 600; text-decoration: none; }
+  a.button:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+`;
+const signInStyleHash = createHash('sha256').update(signInStyle).digest('base64');
+
+/** @param {string} message @param {{ link?: string, label?: string, refresh?: string }} [options] */
+function signInPage(message, { link = '/editor/auth/login', label = 'Sign in with GitHub', refresh } = {}) {
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="robots" content="noindex, nofollow">
+${refresh ? `<meta http-equiv="refresh" content="0; url=${escapeHtml(refresh)}">\n` : ''}<title>Site editor</title>
+<style>${signInStyle}</style>
+</head>
+<body>
+<main>
+<h1>Site editor</h1>
+<p>${escapeHtml(message)}</p>
+<p><a class="button" href="${escapeHtml(link)}">${escapeHtml(label)}</a></p>
+</main>
+</body>
+</html>
+`;
+}
+
+/** @type {Record<'expired' | 'denied' | 'failed', [number, string]>} */
+const outcomes = {
+  expired: [400, 'The sign-in expired or started in another browser. Try again.'],
+  denied: [403, 'This editor is private. Your GitHub account cannot use it.'],
+  failed: [502, 'GitHub did not complete the sign-in. Try again.'],
+};
+
+/** @param {import('./drafts.js').Draft} draft */
+const summary = (draft) => ({
+  id: draft.id,
+  title: draft.fields.title,
+  lang: draft.fields.lang,
+  updatedAt: draft.updatedAt,
+  submission: draft.submission && { state: draft.submission.state, pr: draft.submission.pr, url: draft.submission.prUrl },
+  published: Boolean(draft.published),
+});
+
+/**
+ * Creates the editor's request handler. Every route except the sign-in entry pages needs the owner's session.
+ * @param {import('./config.js').Config} config
+ */
+export async function createEditor(config) {
+  const store = new DraftStore(config.dataDir);
+  const previewer = new Previewer(config.tmpDir);
+  await Promise.all([store.init(), previewer.init()]);
+  const auth = new Auth(config);
+  const publisher = new Publisher({ store, repository: config.repository, baseBranch: config.baseBranch, apiUrl: config.apiUrl });
+
+  /** @param {Request} req @param {Response} res */
+  async function route(req, res) {
+    const url = new URL(req.url ?? '/', config.origin);
+    const path = url.pathname;
+    const method = req.method ?? 'GET';
+
+    if (path === '/healthz' && method === 'GET') return send(res, 200, { 'Content-Type': 'text/plain' }, 'ok\n');
+
+    // resource isolation: other sites may only navigate to the entry pages
+    const site = req.headers['sec-fetch-site'];
+    const navigation = method === 'GET' && req.headers['sec-fetch-mode'] === 'navigate' && req.headers['sec-fetch-dest'] === 'document';
+    if (site && site !== 'same-origin' && site !== 'none' && !(navigation && entryPages.has(path))) {
+      throw new HttpError(403, 'Cross-site request refused.');
+    }
+    if (method !== 'GET' && req.headers.origin !== config.origin) throw new HttpError(403, 'Cross-origin request refused.');
+
+    const jar = cookies(req);
+    const session = auth.session(jar.get(sessionCookie));
+
+    if (path === '/editor' && method === 'GET') return send(res, 308, { Location: '/editor/' });
+    if (path === '/editor/' && method === 'GET') {
+      if (session) return send(res, 200, { 'Content-Type': 'text/html; charset=utf-8', 'Content-Security-Policy': documentCsp() }, shell);
+      return sendSignIn(res, 200, "Sign in with the site owner's GitHub account to write and publish articles.");
+    }
+    if (path === '/editor/auth/login' && method === 'GET') {
+      if (session) return send(res, 303, { Location: '/editor/' });
+      const { nonce, url: location, maxAge } = auth.begin();
+      return send(res, 303, { Location: location, 'Set-Cookie': cookie(loginCookie, nonce, { maxAge, sameSite: 'Lax' }) });
+    }
+    if (path === '/editor/auth/callback' && method === 'GET') {
+      const clear = cookie(loginCookie, '', { maxAge: 0, sameSite: 'Lax' });
+      if (url.searchParams.has('error')) return sendSignIn(res, 400, 'The sign-in was cancelled.', [clear]);
+      const result = await auth.finish(jar.get(loginCookie), url.searchParams);
+      if ('error' in result) {
+        const [status, message] = outcomes[result.error];
+        return sendSignIn(res, status, message, [clear]);
+      }
+      // a same-site refresh, so the browser sends the Strict session cookie when the editor loads
+      const html = signInPage(`Signed in as ${result.login}.`, { link: '/editor/', label: 'Open the editor', refresh: '/editor/' });
+      return send(res, 200, {
+        'Content-Type': 'text/html; charset=utf-8',
+        'Content-Security-Policy': documentCsp(signInStyleHash),
+        'Set-Cookie': [clear, cookie(sessionCookie, result.session, { maxAge: 8 * 60 * 60, sameSite: 'Strict' })],
+      }, html);
+    }
+
+    if (!session) throw new HttpError(401, 'Sign in to use the editor.');
+
+    if (path === '/editor/auth/logout' && method === 'POST') {
+      const ended = auth.end(jar.get(sessionCookie));
+      if (ended) await auth.revoke(ended.token);
+      return sendJson(res, 200, { ok: true }, {
+        'Set-Cookie': cookie(sessionCookie, '', { maxAge: 0, sameSite: 'Strict' }),
+        'Clear-Site-Data': '"cookies"',
+      });
+    }
+
+    const asset = /^\/editor\/assets\/([\w.-]+)$/.exec(path);
+    if (asset && method === 'GET') {
+      const file = assets.get(asset[1]);
+      if (!file) throw new HttpError(404, 'Not found.');
+      return send(res, 200, { 'Content-Type': file.type }, file.body);
+    }
+
+    const built = /^\/editor\/preview\/_astro\/([^/]+)$/.exec(path);
+    if (built && method === 'GET') {
+      const file = previewer.asset(built[1]);
+      const body = file ? await readFile(file).catch(() => undefined) : undefined;
+      const type = previewTypes.get(extname(built[1]));
+      if (!body || !type) throw new HttpError(404, 'Not found.');
+      return send(res, 200, { 'Content-Type': type, 'Cache-Control': 'private, max-age=31536000, immutable' }, body);
+    }
+
+    const preview = /^\/editor\/preview\/drafts\/([^/]+)$/.exec(path);
+    if (preview && method === 'GET') return sendPreview(res, preview[1], url.searchParams.get('theme'));
+
+    if (path === '/editor/api/session' && method === 'GET') return sendJson(res, 200, { login: session.login, id: session.userId });
+    if (path === '/editor/api/drafts') {
+      if (method === 'GET') return sendJson(res, 200, { drafts: (await store.list()).map(summary) });
+      if (method === 'POST') return sendJson(res, 201, { draft: await store.create() });
+    }
+
+    const draftRoute = /^\/editor\/api\/drafts\/([^/]+)(?:\/(status|publish))?$/.exec(path);
+    if (draftRoute) {
+      const [, id, action] = draftRoute;
+      if (!action && method === 'GET') return sendJson(res, 200, { draft: await store.require(id) });
+      if (!action && method === 'PUT') {
+        const { revision, fields } = await readJson(req);
+        return sendJson(res, 200, { draft: await store.update(id, revision, fields) });
+      }
+      if (!action && method === 'DELETE') {
+        const { revision } = await readJson(req);
+        const status = await publisher.status(session.token, id);
+        if (status.state.startsWith('checks') || status.state === 'behind' || status.state === 'conflict') {
+          throw new HttpError(409, `Pull request #${status.pull?.number} is still open. Merge or close it first.`);
+        }
+        await store.remove(id, revision);
+        return sendJson(res, 200, { ok: true });
+      }
+      if (action === 'status' && method === 'GET') return sendJson(res, 200, await publisher.status(session.token, id));
+      if (action === 'publish' && method === 'POST') {
+        const { revision } = await readJson(req);
+        const draft = await store.require(id);
+        const found = problems(draft.fields);
+        if (found.length) throw new HttpError(422, 'Fix the article before publishing.', { problems: found });
+        console.info(`Publishing draft ${id} revision ${draft.revision}.`);
+        return sendJson(res, 200, await publisher.publish(session.token, id, revision, articleFile(draft.fields), draft.fields.title));
+      }
+    }
+
+    throw new HttpError(404, 'Not found.');
+  }
+
+  /** @param {Response} res @param {number} status @param {string} message @param {string[]} [setCookie] */
+  function sendSignIn(res, status, message, setCookie = []) {
+    send(res, status, {
+      'Content-Type': 'text/html; charset=utf-8',
+      'Content-Security-Policy': documentCsp(signInStyleHash),
+      ...(setCookie.length ? { 'Set-Cookie': setCookie } : {}),
+    }, signInPage(message));
+  }
+
+  /** @param {Response} res @param {string} id @param {string | null} theme */
+  async function sendPreview(res, id, theme) {
+    const headers = { 'Content-Type': 'text/html; charset=utf-8', 'Content-Security-Policy': previewCsp, 'X-Frame-Options': 'SAMEORIGIN' };
+    const draft = await store.require(id);
+    const found = problems(draft.fields).filter(({ field }) => field !== 'body');
+    let html;
+    try {
+      if (found.length) throw new PreviewError(found.map(({ message }) => message).join('\n'));
+      html = await previewer.render(articleFile(draft.fields).content);
+    } catch (error) {
+      if (!(error instanceof PreviewError)) throw error;
+      const message = `<!doctype html><html lang="en"><meta charset="utf-8"><title>Preview failed</title><h1>The preview could not be built</h1><pre>${escapeHtml(error.message)}</pre></html>`;
+      return send(res, 422, headers, message);
+    }
+    // the site's own theme switch is a script, so the requested theme is set on the page instead
+    if (theme === 'light' || theme === 'dark') html = html.replace(/<html\b/i, `<html data-theme="${theme}"`);
+    send(res, 200, headers, html);
+  }
+
+  /** @param {Request} req @param {Response} res */
+  return async function handle(req, res) {
+    try {
+      await route(req, res);
+    } catch (error) {
+      if (res.headersSent) return void res.destroy();
+      if (error instanceof GitHubError) {
+        if (error.status === 401) {
+          // the token expired or was revoked: end the session so the owner signs in again
+          auth.end(cookies(req).get(sessionCookie));
+          return sendJson(res, 401, { error: 'GitHub access ended. Sign in again.' });
+        }
+        console.error(`GitHub request failed: HTTP ${error.status} ${error.message}`);
+        return sendJson(res, 502, { error: `GitHub: ${error.message}` });
+      }
+      if (error instanceof HttpError) return sendJson(res, error.status, { error: error.message, ...error.details });
+      console.error(error);
+      sendJson(res, 500, { error: 'The editor failed. Try again.' });
+    }
+  };
+}
