@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
-import { readdir, stat } from 'node:fs/promises';
+import { readdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { after, before, describe, test } from 'node:test';
-import { articleFile } from '../server/article.js';
+import { after, afterEach, before, describe, test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { articleFile, readArticle, updateArticle } from '../server/article.js';
 import { loadConfig } from '../server/config.js';
-import { assertEditorBranch } from '../server/github.js';
+import { assertEditorBranch, blobSha } from '../server/github.js';
 import { childEnv } from '../server/preview.js';
-import { article, other, owner, publishedIndex, startEditor } from './harness.js';
+import { article, legacy, legacyFile, other, owner, publishedIndex, startEditor } from './harness.js';
 
 /** @type {Awaited<ReturnType<typeof startEditor>>} */
 let editor;
@@ -42,7 +43,7 @@ describe('access', () => {
       ['GET', '/editor/api/drafts'], ['POST', '/editor/api/drafts'], ['GET', `/editor/api/drafts/${id}`],
       ['PUT', `/editor/api/drafts/${id}`], ['DELETE', `/editor/api/drafts/${id}`], ['GET', `/editor/api/drafts/${id}/status`],
       ['POST', `/editor/api/drafts/${id}/publish`], ['GET', `/editor/preview/drafts/${id}`], ['GET', '/editor/preview/_astro/site.css'],
-      ['GET', '/editor/api/published'], ['POST', '/editor/auth/logout'], ['GET', '/editor/unknown'],
+      ['GET', '/editor/api/published'], ['POST', '/editor/api/published/edit'], ['POST', '/editor/auth/logout'], ['GET', '/editor/unknown'],
     ]) {
       const response = await client.fetch(path, { method, body: method === 'GET' ? undefined : {} });
       assert.equal(response.status, 401, `${method} ${path}`);
@@ -211,9 +212,15 @@ describe('published articles', () => {
     assert.equal(data.site, site.url);
     assert.deepEqual(site.requests.slice(before), ['GET /posts.json']);
     assert.deepEqual(data.posts, [
-      { title: 'The newest article', date: '2025-06-01', lang: 'en', url: `${site.url}/posts/the-newest-article/` },
-      { title: 'Un articolo <b>in italiano</b>', date: '2025-01-15', lang: 'it', url: `${site.url}/it/posts/un-articolo-in-italiano/` },
-      { title: 'An older article', date: '2024-03-01', lang: 'en', url: `${site.url}/posts/an-older-article/` },
+      { title: 'Un articolo <b>in MDX</b>', date: '2025-01-15', lang: 'it', url: `${site.url}/it/posts/un-articolo-mdx/`, source: 'Un articolo MDX.it.mdx', editable: false },
+      {
+        title: 'What the heck is a homomorphic mapped type?', date: '2023-12-28', lang: 'en',
+        url: `${site.url}/posts/what-the-heck-is-a-homomorphic-mapped-type/`, source: legacy.en, editable: true,
+      },
+      {
+        title: 'Che diamine è un mapped type omomorfo?', date: '2023-09-14', lang: 'it',
+        url: `${site.url}/it/posts/che-diamine-%C3%A8-un-mapped-type-omomorfo/`, source: legacy.it, editable: true,
+      },
     ]);
     assert.equal(publishedIndex.posts.length, data.posts.length);
     // the private drafts stay apart from the public list
@@ -234,6 +241,8 @@ describe('published articles', () => {
       ['link to another origin', (_req, res) => void res.writeHead(200).end(JSON.stringify({ posts: [{ ...publishedIndex.posts[0], path: '//elsewhere.test/posts/x/' }] }))],
       ['script link', (_req, res) => void res.writeHead(200).end(JSON.stringify({ posts: [{ ...publishedIndex.posts[0], path: 'javascript:alert(1)' }] }))],
       ['bad language', (_req, res) => void res.writeHead(200).end(JSON.stringify({ posts: [{ ...publishedIndex.posts[0], lang: 'fr' }] }))],
+      ['file outside the articles', (_req, res) => void res.writeHead(200).end(JSON.stringify({ posts: [{ ...publishedIndex.posts[0], source: '../README.md' }] }))],
+      ['hidden file', (_req, res) => void res.writeHead(200).end(JSON.stringify({ posts: [{ ...publishedIndex.posts[0], source: '.hidden.md' }] }))],
     ];
     try {
       for (const [name, handler] of cases) {
@@ -555,6 +564,318 @@ describe('publishing', () => {
     assert.throws(() => assertEditorBranch('editor/../main'));
     assert.throws(() => assertEditorBranch('editor/0123456789abcdef-0'));
     assert.equal(assertEditorBranch('editor/0123456789abcdef-3'), 'editor/0123456789abcdef-3');
+  });
+});
+
+describe('editing published articles', () => {
+  /** @param {import('./harness.js').Client} client @param {unknown} source */
+  const open = (client, source) => client.json('/editor/api/published/edit', { method: 'POST', body: { source } });
+  /** @param {import('./harness.js').Client} client @param {any} draft @param {Partial<import('../server/article.js').Fields>} changes */
+  const save = (client, draft, changes) => client.json(`/editor/api/drafts/${draft.id}`, {
+    method: 'PUT', body: { revision: draft.revision, fields: { ...draft.fields, ...changes } },
+  });
+  /** @param {import('./harness.js').Client} client @param {{ id: string, revision: number }} draft */
+  const publish = (client, draft) => client.json(`/editor/api/drafts/${draft.id}/publish`, { method: 'POST', body: { revision: draft.revision } });
+  /** @param {unknown} index */
+  const serve = (index) => {
+    editor.site.handler = (_req, res) => void res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(index));
+  };
+  /** Puts more real articles of the repository on main and lists them on the site, as its build would. @param {string[]} names */
+  function list(names) {
+    editor.github.push('main', Object.fromEntries(names.map((name) => [`content/posts/${name}`, legacyFile(name)])));
+    serve({
+      posts: [...publishedIndex.posts, ...names.map((name) => {
+        const { fields, slug } = readArticle(legacyFile(name));
+        return { title: fields.title, date: fields.date, lang: fields.lang, path: `${fields.lang === 'it' ? '/it' : ''}/posts/${encodeURIComponent(slug)}/`, source: name };
+      })],
+    });
+  }
+  afterEach(() => { editor.site.handler = null; });
+
+  test('every published Markdown file of the repository opens, keeps its bytes and changes only what is edited', async () => {
+    const { parseFrontmatter } = await import('@astrojs/internal-helpers/frontmatter');
+    const folder = fileURLToPath(new URL('../../content/posts/', import.meta.url));
+    /** @type {Record<string, number>} */
+    const opened = { en: 0, it: 0 };
+    for (const name of (await readdir(folder)).filter((file) => file.endsWith('.md'))) {
+      const content = await readFile(join(folder, name), 'utf8');
+      /** @type {Record<string, any>} */
+      const site = parseFrontmatter(content).frontmatter;
+      if (site.draft === true || site.published === false) continue;
+
+      // the editor reads the details as the site's own parser does
+      const article = readArticle(content);
+      assert.deepEqual({ ...article.fields, body: '' }, {
+        title: site.title, description: site.description ?? '', lang: site.lang, slug: site.slug,
+        date: site.date instanceof Date ? site.date.toISOString().slice(0, 10) : site.date, translation: site.translation ?? '',
+        series: site.series ?? [], categories: site.categories ?? [], tags: site.tags ?? [], body: '',
+      }, name);
+      assert.equal(article.body, content.slice(content.indexOf('\n---\n', 3) + 5).replace(/^\n+/, ''), name);
+      assert.equal(updateArticle(content, article.fields), content, `${name}: an unchanged draft writes the same bytes`);
+
+      const changes = {
+        title: `${article.fields.title} (revised)`, description: 'A new "description".', date: '2026-12-14', translation: 'a-new-key',
+        series: ['New series'], categories: [], tags: ['one', 'two'], body: `${article.fields.body}\nOne more line.\n`,
+      };
+      const updated = updateArticle(content, { ...article.fields, ...changes });
+      /** @type {Record<string, any>} */
+      const after = parseFrontmatter(updated).frontmatter;
+      for (const key of /** @type {const} */ (['title', 'description', 'date', 'translation', 'series', 'tags'])) {
+        assert.deepEqual(after[key], changes[key], `${name}: ${key} is the new value`);
+      }
+      assert.equal(after.categories, undefined, `${name}: a cleared list is removed`);
+      for (const key of Object.keys(site).filter((key) => !(key in changes))) assert.deepEqual(after[key], site[key], `${name}: ${key} is kept`);
+      const others = (/** @type {string} */ file) => file.slice(0, file.indexOf('\n---\n', 3)).split('\n')
+        .filter((line) => !/^(title|description|date|translation|series|categories|tags):/.test(line)).join('\n');
+      assert.equal(others(updated), others(content), `${name}: every other line is the same, byte for byte`);
+      assert.equal(updated.slice(updated.indexOf('\n---\n', 3) + 5), `\n${changes.body}`, `${name}: the text follows one blank line, as before`);
+      opened[article.fields.lang]++;
+    }
+    assert.ok(opened.en > 0 && opened.it > 0, JSON.stringify(opened));
+  });
+
+  test('opens a published article in a private draft from its file on main, once per version', async () => {
+    const { github } = editor;
+    assert.equal((await editor.client().fetch('/editor/api/published/edit', { method: 'POST', body: { source: legacy.it } })).status, 401);
+    const client = editor.client();
+    await client.signIn(owner.login);
+    const writes = github.writes.length;
+    for (const [lang, name] of Object.entries(legacy)) {
+      const path = `content/posts/${name}`;
+      // two clicks at once make one draft
+      const [first, second] = await Promise.all([open(client, name), open(client, name)]);
+      assert.deepEqual([first.status, second.status].sort(), [200, 201], name);
+      assert.equal(first.data.draft.id, second.data.draft.id);
+      const { draft } = first.data;
+      const content = legacyFile(name);
+      const commit = github.refs.get('main');
+      assert.equal(draft.path, path);
+      assert.deepEqual(draft.source, { path, commit, sha: blobSha(content), content });
+      assert.deepEqual(draft.upstream, { sha: blobSha(content), commit });
+      assert.deepEqual(draft.fields, readArticle(content).fields);
+      assert.equal(draft.fields.lang, lang);
+      assert.equal(draft.submission, null);
+      assert.equal((await open(client, name)).data.draft.id, draft.id, 'opening it again returns the same draft');
+      const listed = (await client.json('/editor/api/drafts')).data.drafts.find((/** @type {{ id: string }} */ item) => item.id === draft.id);
+      assert.equal(listed.editing, true);
+      assert.equal((await client.json(`/editor/api/drafts/${draft.id}/status`)).data.state, 'published');
+      // the address stays: neither the slug nor the language can change
+      for (const changes of [{ slug: 'another-slug' }, { lang: /** @type {'en' | 'it'} */ (lang === 'en' ? 'it' : 'en') }]) {
+        const moved = await save(client, draft, changes);
+        assert.equal(moved.status, 409);
+        assert.deepEqual(moved.data.locked, { slug: draft.fields.slug, lang });
+      }
+    }
+    assert.equal(github.writes.length, writes, 'opening and saving write nothing to GitHub');
+  });
+
+  test('publishes only the historical file, with every other line kept, and starts later edits from the merge', async () => {
+    const { github } = editor;
+    const client = editor.client();
+    await client.signIn(owner.login);
+    const name = legacy.it;
+    const path = `content/posts/${name}`;
+    const original = legacyFile(name);
+    const draft = (await open(client, name)).data.draft;
+
+    const unchanged = await publish(client, draft);
+    assert.equal(unchanged.status, 200, JSON.stringify(unchanged.data));
+    assert.match(unchanged.data.warning, /nothing to publish/);
+    assert.equal(github.refs.has(`editor/${draft.id}-1`), false, 'no branch for an unchanged article');
+
+    const title = 'Che diamine è un mapped type omomorfo? (rivisto)';
+    const body = draft.fields.body.replace('omomorfo', 'omomorfo (rivisto)');
+    const edited = (await save(client, draft, { title, body })).data.draft;
+    const response = await publish(client, edited);
+    assert.equal(response.status, 200, JSON.stringify(response.data));
+    const branch = `editor/${draft.id}-1`;
+    const expected = original.replace(`title: "${draft.fields.title}"`, () => `title: "${title}"`).replace(draft.fields.body, () => body);
+    assert.notEqual(expected, original);
+    assert.equal(github.file(branch, path), expected);
+    assert.equal(github.file('main', path), original, 'main is untouched');
+    const tree = github.writes.filter(({ path: url }) => url.endsWith('/git/trees')).at(-1);
+    assert.deepEqual(tree?.body.tree.map((/** @type {{ path: string }} */ entry) => entry.path), [path], 'the commit writes only this file');
+    assert.equal(github.writes.filter(({ path: url }) => url.endsWith('/git/commits')).at(-1)?.body.message, `Update "${title}"`);
+    const pr = github.pulls.get(response.data.pull.number);
+    assert.ok(pr.body.startsWith(`Updates \`${path}\``));
+    assert.ok(pr.auto_merge);
+    assert.ok(github.writes.every(({ path: url }) => !/heads\/main$/.test(url)));
+    assert.equal((await publish(client, edited)).data.pull.number, pr.number, 'a retry keeps the pull request');
+
+    github.merge(pr.number);
+    assert.equal(github.file('main', path), expected);
+    assert.equal((await client.json(`/editor/api/drafts/${draft.id}/status`)).data.state, 'merged');
+    const stored = (await client.json(`/editor/api/drafts/${draft.id}`)).data.draft;
+    assert.deepEqual(stored.upstream, { sha: blobSha(expected), commit: github.refs.get('main') });
+    assert.equal((await open(client, name)).data.draft.id, draft.id, 'the published list opens the same draft');
+    const again = (await save(client, stored, { tags: [...stored.fields.tags, 'rivisto'] })).data.draft;
+    const next = await publish(client, again);
+    assert.equal(next.status, 200, JSON.stringify(next.data));
+    assert.equal(github.pulls.get(next.data.pull.number).head.ref, `editor/${draft.id}-2`);
+    assert.equal(github.file(`editor/${draft.id}-2`, path), expected.replace('tags: ["mapped type", "homomorphic"]', 'tags: ["mapped type","homomorphic","rivisto"]'));
+  });
+
+  test('never publishes over a change made on main, and keeps the text', async () => {
+    const { github } = editor;
+    const client = editor.client();
+    await client.signIn(owner.login);
+    const name = 'A tempo di compilazione.it.md';
+    const path = `content/posts/${name}`;
+    list([name]);
+
+    // someone changes the file on GitHub after the draft read it
+    const draft = (await open(client, name)).data.draft;
+    const mine = (await save(client, draft, { body: 'My new text.\n' })).data.draft;
+    const theirs = legacyFile(name).replace('viene compilato', 'viene compilato davvero');
+    assert.notEqual(theirs, legacyFile(name));
+    github.push('main', { [path]: theirs });
+    const writes = github.writes.length;
+    const refused = await publish(client, mine);
+    assert.equal(refused.status, 409);
+    assert.match(refused.data.error, /changed on main after this draft read it/);
+    assert.equal(github.writes.length, writes, 'nothing was written');
+    assert.equal((await client.json(`/editor/api/drafts/${draft.id}/status`)).data.state, 'stale');
+    assert.equal((await client.json(`/editor/api/drafts/${draft.id}`)).data.draft.fields.body, 'My new text.\n', 'the text stays');
+
+    // Edit starts again from the current version, next to the stale draft
+    const fresh = await open(client, name);
+    assert.equal(fresh.status, 201);
+    assert.notEqual(fresh.data.draft.id, draft.id);
+    assert.equal(fresh.data.draft.source.content, theirs);
+
+    // someone changes the file on GitHub while the pull request is open
+    const edited = (await save(client, fresh.data.draft, { body: `${fresh.data.draft.fields.body}\nUna riga in più.\n` })).data.draft;
+    const opened = await publish(client, edited);
+    assert.equal(opened.status, 200, JSON.stringify(opened.data));
+    const pr = github.pulls.get(opened.data.pull.number);
+    assert.ok(pr.auto_merge);
+    github.push('main', { [path]: `${theirs}\nAltro.\n` });
+    const status = (await client.json(`/editor/api/drafts/${edited.id}/status`)).data;
+    assert.equal(status.state, 'stale');
+    assert.equal(status.open, true);
+    const blocked = await publish(client, edited);
+    assert.equal(blocked.status, 409);
+    assert.equal(pr.auto_merge, null, 'auto-merge is turned off');
+    assert.equal(pr.merged, false);
+    const removed = await client.json(`/editor/api/drafts/${edited.id}`, { method: 'DELETE', body: { revision: edited.revision } });
+    assert.equal(removed.status, 409, 'the open pull request keeps the draft');
+    assert.equal((await open(client, name)).data.draft.id, edited.id, 'the draft with the open pull request is the one to finish');
+  });
+
+  test('a change on main during a publish is caught before the merge', async () => {
+    const { github } = editor;
+    const client = editor.client();
+    await client.signIn(owner.login);
+    const name = 'Cosa sono i generici.it.md';
+    const path = `content/posts/${name}`;
+    list([name]);
+    const draft = (await open(client, name)).data.draft;
+    const edited = (await save(client, draft, { description: 'Una descrizione nuova.' })).data.draft;
+    const theirs = `${legacyFile(name)}\nAggiunto su GitHub.\n`;
+    // right after the editor checked the file on main, before it writes the branch
+    github.afterRequest = (method, route) => {
+      if (method !== 'GET' || route !== `contents/${path}`) return;
+      github.afterRequest = undefined;
+      github.push('main', { [path]: theirs });
+    };
+    const response = await publish(client, edited);
+    assert.equal(response.status, 409, JSON.stringify(response.data));
+    assert.match(response.data.error, /changed on main after this draft read it/);
+    const prs = [...github.pulls.values()].filter((pr) => pr.head.ref.startsWith(`editor/${draft.id}-`));
+    assert.equal(prs.length, 1);
+    assert.equal(prs[0].auto_merge, null, 'auto-merge is never armed');
+    assert.equal(github.file('main', path), theirs, 'the change on main stays');
+    assert.equal((await client.json(`/editor/api/drafts/${draft.id}/status`)).data.state, 'stale');
+  });
+
+  test('a change on main after a merge blocks the next publication too', async () => {
+    const { github } = editor;
+    const client = editor.client();
+    await client.signIn(owner.login);
+    const name = legacy.en;
+    const path = `content/posts/${name}`;
+    const draft = (await open(client, name)).data.draft;
+    const first = await publish(client, (await save(client, draft, { description: 'A sharper description.' })).data.draft);
+    assert.equal(first.status, 200, JSON.stringify(first.data));
+    github.merge(first.data.pull.number);
+    const merged = /** @type {string} */ (github.file('main', path));
+    assert.match(merged, /^description: "A sharper description\."$/m);
+    for (const line of ['author: "Andrea Simone Costa"', 'featuredImage: "/images/mapped_type_omomorfi/the-what.jpg"',
+      'images: ["/images/mapped_type_omomorfi/the-what.jpg"]', 'published: true', 'translation: "homomorphic-mapped-type"']) {
+      assert.ok(merged.includes(`\n${line}\n`), line);
+    }
+
+    github.push('main', { [path]: merged.replace('A sharper description.', 'Changed on GitHub.') });
+    const stored = (await client.json(`/editor/api/drafts/${draft.id}`)).data.draft;
+    const later = (await save(client, stored, { body: `${stored.fields.body}\nLater.\n` })).data.draft;
+    const refused = await publish(client, later);
+    assert.equal(refused.status, 409);
+    assert.match(refused.data.error, /changed on main/);
+    assert.equal(github.refs.has(`editor/${draft.id}-2`), false);
+    assert.match(/** @type {string} */ (github.file('main', path)), /Changed on GitHub\./);
+  });
+
+  test('opens only Markdown files that the site lists, from content/posts, as main has them', async () => {
+    const { github, site } = editor;
+    const client = editor.client();
+    await client.signIn(owner.login);
+    const drafts = (await client.json('/editor/api/drafts')).data.drafts.length;
+    const writes = github.writes.length;
+    const requests = site.requests.length;
+    for (const source of ['../.github/workflows/verify-site.md', 'content/posts/x.md', '.hidden.md', 'a\\b.md', 'line\nbreak.md', 'notes.txt', 'README', '', 42, null, ['x.md']]) {
+      assert.equal((await open(client, source)).status, 400, JSON.stringify(source));
+    }
+    assert.equal((await client.json('/editor/api/published/edit', { method: 'POST', body: null })).status, 400);
+    assert.equal((await open(client, 'Un articolo MDX.it.mdx')).status, 422, 'MDX is not edited here');
+    assert.equal(site.requests.length, requests, 'the site is not asked about a name it cannot list');
+    assert.equal((await open(client, 'Not listed.md')).status, 404);
+
+    const odd = {
+      'Single quotes.md': "---\ntitle: 'Single quotes'\nlang: en\nslug: single-quotes\ndate: \"2024-01-01\"\n---\n\nText.\n",
+      'Nested.md': '---\ntitle: "Nested"\nlang: en\nslug: nested\ndate: "2024-01-01"\nseo:\n  image: x\n---\n\nText.\n',
+      'Draft on main.md': '---\ntitle: "Draft on main"\nlang: en\nslug: draft-on-main\ndate: "2024-01-01"\ndraft: true\n---\n\nText.\n',
+    };
+    github.push('main', Object.fromEntries(Object.entries(odd).map(([name, text]) => [`content/posts/${name}`, text])));
+    const entry = (/** @type {string} */ name, /** @type {string} */ slug) => ({ title: name, date: '2024-01-01', lang: 'en', path: `/posts/${slug}/`, source: name });
+    serve({
+      posts: [entry('Single quotes.md', 'single-quotes'), entry('Nested.md', 'nested'), entry('Draft on main.md', 'draft-on-main'),
+        entry('Missing on main.md', 'missing'), entry(legacy.en, 'another-address')],
+    });
+    assert.equal((await open(client, 'Single quotes.md')).status, 422);
+    const nested = await open(client, 'Nested.md');
+    assert.equal(nested.status, 422);
+    assert.match(nested.data.error, /cannot change this article safely/);
+    assert.equal((await open(client, 'Draft on main.md')).status, 409);
+    assert.equal((await open(client, 'Missing on main.md')).status, 409);
+    assert.equal((await open(client, legacy.en)).status, 409, 'main and the site disagree about the address');
+    serve({ posts: [...publishedIndex.posts, { ...publishedIndex.posts[0], source: '../outside.md' }] });
+    assert.equal((await open(client, legacy.it)).status, 502, 'an index with a bad file name is refused as a whole');
+
+    assert.equal((await client.json('/editor/api/drafts')).data.drafts.length, drafts, 'no draft was made');
+    assert.equal(github.writes.length, writes, 'nothing was written to GitHub');
+  });
+
+  test('drafts saved before published editing keep working', async () => {
+    const { github } = editor;
+    const client = editor.client();
+    await client.signIn(owner.login);
+    const created = await newDraft(client, article({ slug: 'older-draft', title: 'Older draft' }));
+    const first = await publish(client, created);
+    github.merge(first.data.pull.number);
+    // the file as an older editor wrote it: no blob in the submission, no source and no upstream
+    const file = join(editor.folder, 'data', 'drafts', `${created.id}.json`);
+    const stored = JSON.parse(await readFile(file, 'utf8'));
+    const { blob, ...submission } = stored.submission;
+    assert.ok(blob);
+    await writeFile(file, JSON.stringify({ ...stored, submission }));
+
+    assert.equal((await client.json(`/editor/api/drafts/${created.id}/status`)).data.state, 'merged');
+    const merged = (await client.json(`/editor/api/drafts/${created.id}`)).data.draft;
+    assert.equal(merged.upstream, undefined, 'an older merge records no version to compare with');
+    const edited = (await save(client, merged, { body: 'Second version.' })).data.draft;
+    const second = await publish(client, edited);
+    assert.equal(second.status, 200, JSON.stringify(second.data));
+    assert.equal(github.pulls.get(second.data.pull.number).head.ref, `editor/${created.id}-2`);
   });
 });
 

@@ -26,11 +26,11 @@ await image.body?.cancel();
 const editions = [
   {
     lang: 'en', home: '/', archive: '/posts/', feed: '/index.xml', sitemap: '/en/sitemap.xml',
-    article: '/posts/what-the-heck-is-a-homomorphic-mapped-type/',
+    article: '/posts/what-the-heck-is-a-homomorphic-mapped-type/', source: 'What the heck is a homomorphic mapped type?.en.md',
   },
   {
     lang: 'it', home: '/it/', archive: '/it/posts/', feed: '/it/index.xml', sitemap: '/it/sitemap.xml',
-    article: '/it/posts/che-diamine-%C3%A8-un-mapped-type-omomorfo/',
+    article: '/it/posts/che-diamine-%C3%A8-un-mapped-type-omomorfo/', source: 'Che diamine è un mapped type omomorfo?.it.md',
   },
 ];
 
@@ -59,6 +59,7 @@ for (const edition of editions) {
   assert.ok(!archive.includes(draft), `${edition.archive} should exclude drafts`);
   const listed = posts.find((post) => post.path === edition.article);
   assert.equal(listed?.lang, edition.lang, `/posts.json should list ${edition.article}`);
+  assert.equal(listed?.source, edition.source, `/posts.json should name the file of ${edition.article}`);
   const home = await (await get(edition.home)).text();
   assert.ok(home.includes('href="/editor/"'), `${edition.home} should link to the editor`);
 

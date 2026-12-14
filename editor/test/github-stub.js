@@ -225,7 +225,8 @@ export async function startGitHub({ clientId, clientSecret, repository, users })
         const ref = url.searchParams.get('ref') ?? 'main';
         const head = refs.get(ref) ?? (commits.has(ref) ? ref : undefined);
         const id = head && trees.get(commits.get(head)?.tree ?? '')?.get(match[1]);
-        return id ? json(200, { path: match[1], sha: id }) : json(404, { message: 'Not Found' });
+        if (!id) return json(404, { message: 'Not Found' });
+        return json(200, { type: 'file', path: match[1], sha: id, encoding: 'base64', content: Buffer.from(blobs.get(id) ?? '', 'utf8').toString('base64') });
       }
       if (path === 'pulls' && method === 'GET') {
         const head = url.searchParams.get('head') ?? '';

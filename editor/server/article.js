@@ -122,3 +122,141 @@ export function articleFile(fields) {
     content: `---\n${frontmatter.join('\n')}\n---\n\n${body}\n`,
   };
 }
+
+/**
+ * @typedef {object} ArticleSource an article file read for editing
+ * @property {string[]} lines the front matter lines
+ * @property {Map<string, number>} keys the line of each key
+ * @property {string} lead the blank lines between the front matter and the text
+ * @property {string} body the text as written
+ * @property {Fields} fields the details and text, as the form shows them
+ * @property {string} slug the slug exactly as written, which sets the address
+ * @property {boolean} published neither a draft nor unpublished
+ */
+
+// the details the form edits; every other key of a published file is kept as it is
+const editable = /** @type {const} */ (['title', 'description', 'date', 'lang', 'slug', 'translation', 'categories', 'series', 'tags']);
+const keyLine = /^([A-Za-z][\w-]*): +(.*?) *$/;
+const day = /^\d{4}-\d{2}-\d{2}$/;
+const plainWord = /^\p{L}[\p{L}\p{N}-]*$/u;
+// words that YAML reads as something other than text
+const yamlWords = /^(?:true|false|null|yes|no|on|off|y|n)$/i;
+
+/** @param {string} reason */
+const unsafe = (reason) => new HttpError(422, `The editor cannot change this article safely: ${reason} Edit it on GitHub instead.`);
+
+/**
+ * One value in the plain part of YAML that the site's articles use: a JSON string, a JSON list of
+ * strings, true, false, a day or a single word. YAML reads each of these exactly as JSON does.
+ * @param {string} key @param {string} text
+ */
+function readValue(key, text) {
+  if (text === 'true' || text === 'false') return text === 'true';
+  if (text.startsWith('"') || text.startsWith('[')) {
+    try {
+      const value = JSON.parse(text);
+      if (typeof value === 'string' || (Array.isArray(value) && value.every((item) => typeof item === 'string'))) return value;
+    } catch { /* refused below */ }
+  } else if (key === 'date' ? day.test(text) : plainWord.test(text) && !yamlWords.test(text)) {
+    return text;
+  }
+  throw unsafe(`the value of ${key} is not plain text, a list of texts, true or false.`);
+}
+
+/**
+ * Reads a published article file. Its front matter must have one "key: value" pair per line in the plain
+ * part of YAML above; anything else is refused rather than guessed.
+ * @param {string} content @returns {ArticleSource}
+ */
+export function readArticle(content) {
+  const match = /^---\n([\s\S]*?)\n---\n/.exec(content);
+  if (!match) throw unsafe('it does not start with front matter.');
+  const lines = match[1].split('\n');
+  /** @type {Map<string, number>} */
+  const keys = new Map();
+  /** @type {Map<string, unknown>} */
+  const values = new Map();
+  lines.forEach((line, index) => {
+    if (line === '' || line.startsWith('#')) return;
+    const entry = keyLine.exec(line);
+    if (!entry || !entry[2]) throw unsafe(`line ${index + 2} is not one "key: value" pair.`);
+    const [, key, text] = entry;
+    if (keys.has(key)) throw unsafe(`${key} is set twice.`);
+    keys.set(key, index);
+    values.set(key, readValue(key, text));
+  });
+  /** @param {string} key */
+  const text = (key) => {
+    const value = values.get(key) ?? '';
+    if (typeof value !== 'string') throw unsafe(`${key} is not text.`);
+    return value;
+  };
+  /** @param {string} key */
+  const list = (key) => {
+    const value = values.get(key) ?? [];
+    if (!Array.isArray(value)) throw unsafe(`${key} is not a list.`);
+    return value;
+  };
+  const lang = values.get('lang');
+  if (lang !== 'en' && lang !== 'it') throw unsafe('its language is not en or it.');
+  if (!day.test(text('date'))) throw unsafe('its date is not a single day.');
+  const rest = content.slice(match[0].length);
+  const lead = /^\n*/.exec(rest)?.[0] ?? '';
+  const body = rest.slice(lead.length);
+  /** @type {Fields} */
+  let fields;
+  try {
+    fields = normalizeFields({
+      title: text('title'), description: text('description'), lang, slug: text('slug'), date: text('date'),
+      translation: text('translation'), series: list('series'), categories: list('categories'), tags: list('tags'), body,
+    });
+  } catch (error) {
+    if (error instanceof HttpError) throw unsafe(error.message);
+    throw error;
+  }
+  const published = values.get('draft') !== true && values.get('published') !== false;
+  return { lines, keys, lead, body, fields, slug: text('slug'), published };
+}
+
+const keyOf = (/** @type {string} */ line) => keyLine.exec(line)?.[1] ?? '';
+const same = (/** @type {unknown} */ a, /** @type {unknown} */ b) => JSON.stringify(a) === JSON.stringify(b);
+
+/**
+ * The published file with the owner's changes. A changed detail replaces its own line, a new one goes at
+ * the end of the front matter, and a cleared one is removed. Every other line, and the text when it did not
+ * change, stays exactly as it was. The result is read back to prove that nothing else changed.
+ * @param {string} content @param {Fields} fields
+ */
+export function updateArticle(content, fields) {
+  const base = readArticle(content);
+  if (fields.slug !== base.fields.slug || fields.lang !== base.fields.lang) {
+    throw new HttpError(409, 'The slug and language of a published article are fixed.');
+  }
+  /** @type {(string | null)[]} */
+  const lines = [...base.lines];
+  const added = [];
+  for (const key of editable) {
+    if (same(fields[key], base.fields[key])) continue;
+    const line = fields[key].length ? `${key}: ${JSON.stringify(fields[key])}` : null;
+    const at = base.keys.get(key);
+    if (at !== undefined) lines[at] = line;
+    else if (line) added.push(line);
+  }
+  const body = fields.body === base.fields.body ? base.body : fields.body;
+  const updated = `---\n${[...lines.filter((line) => line !== null), ...added].join('\n')}\n---\n${base.lead}${body}`;
+
+  const check = readArticle(updated);
+  const kept = (/** @type {ArticleSource} */ article) => article.lines.filter((line) => !editable.some((key) => key === keyOf(line))).join('\n');
+  const exact = [...editable, 'body'].every((key) => same(check.fields[/** @type {keyof Fields} */ (key)], fields[/** @type {keyof Fields} */ (key)]));
+  if (!exact || kept(check) !== kept(base)) throw unsafe('the changed details could not be written back exactly.');
+  return updated;
+}
+
+/**
+ * The file that the preview renders and Publish commits: the published file with the draft's changes,
+ * or a new article file.
+ * @param {{ fields: Fields, source?: { path: string, content: string } | null }} draft
+ */
+export const draftFile = (draft) => draft.source
+  ? { path: draft.source.path, content: updateArticle(draft.source.content, draft.fields) }
+  : articleFile(draft.fields);

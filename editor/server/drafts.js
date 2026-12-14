@@ -11,6 +11,7 @@ import { HttpError } from './http.js';
  * @property {string} branch
  * @property {'open' | 'merged' | 'closed'} state
  * @property {number} [revision] draft revision committed on the branch
+ * @property {string} [blob] Git blob ID of the file committed on the branch
  * @property {number} [pr]
  * @property {string} [prNodeId]
  * @property {string} [prUrl]
@@ -24,6 +25,14 @@ import { HttpError } from './http.js';
  * @property {string | null} path repository file of the article, fixed by its first submission
  * @property {Submission | null} submission
  * @property {{ revision: number, mergedAt: string } | null} published last merged version
+ * @property {Source | null} [source] the published file that this draft edits, as it was read; it never changes
+ * @property {{ sha: string, commit: string } | null} [upstream] the blob that the article file must still have
+ *   on the base branch for the next publication: the version this draft read or last merged
+ * @typedef {object} Source
+ * @property {string} path
+ * @property {string} commit the base branch commit it was read from
+ * @property {string} sha its Git blob ID
+ * @property {string} content
  */
 
 export const fixedPathMessage = 'The slug and language are fixed once the article is submitted.';
@@ -96,11 +105,13 @@ export class DraftStore {
     return drafts.filter((draft) => draft !== null).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   }
 
-  async create() {
+  /** @param {Partial<Pick<Draft, 'fields' | 'path' | 'source' | 'upstream'>>} [start] a published article to edit */
+  async create(start = {}) {
     if ((await readdir(this.dir)).length >= maxDrafts) throw new HttpError(409, 'There are too many drafts.');
     const now = new Date().toISOString();
     return this.#write({
       id: randomBytes(8).toString('hex'), revision: 1, createdAt: now, updatedAt: now, fields: emptyFields(), path: null, submission: null, published: null,
+      ...start,
     });
   }
 
@@ -110,7 +121,9 @@ export class DraftStore {
       const draft = await this.require(id);
       if (revision !== draft.revision) throw new HttpError(409, 'This draft changed elsewhere. Load the latest version.', { draft });
       const fields = normalizeFields(input);
-      if (draft.path && articlePath(fields) !== draft.path) {
+      // an edited published file keeps its historical name, so compare the slug and language themselves
+      const moved = draft.source ? fields.slug !== draft.fields.slug || fields.lang !== draft.fields.lang : articlePath(fields) !== draft.path;
+      if (draft.path && moved) {
         throw new HttpError(409, fixedPathMessage, { locked: { slug: draft.fields.slug, lang: draft.fields.lang } });
       }
       return this.#write({ ...draft, fields, revision: draft.revision + 1, updatedAt: new Date().toISOString() });
@@ -119,7 +132,7 @@ export class DraftStore {
 
   /**
    * Stores publishing progress without changing the content revision. Call it inside lock().
-   * @param {Draft} draft @param {Partial<Pick<Draft, 'path' | 'submission' | 'published'>>} changes
+   * @param {Draft} draft @param {Partial<Pick<Draft, 'path' | 'submission' | 'published' | 'upstream'>>} changes
    */
   record(draft, changes) {
     return this.#write({ ...draft, ...changes });

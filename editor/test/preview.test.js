@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
-import { article, owner, startEditor } from './harness.js';
+import { article, legacy, owner, startEditor } from './harness.js';
 
 // renders with the site's real Astro build and Mermaid pipeline, so it needs Playwright's Chromium
 /** @type {Awaited<ReturnType<typeof startEditor>>} */
@@ -86,4 +86,22 @@ test('a broken diagram or field shows why the preview failed', { timeout: 180_00
   const page = await client.fetch(`/editor/preview/drafts/${invalid.id}`);
   assert.equal(page.status, 422);
   assert.match(await page.text(), /letters, digits and hyphens/);
+});
+
+test('a published article previews from its own file, with its address and details', { timeout: 180_000 }, async () => {
+  const client = editor.client();
+  await client.signIn(owner.login);
+  const opened = await client.json('/editor/api/published/edit', { method: 'POST', body: { source: legacy.it } });
+  const { draft } = opened.data;
+  const saved = await client.json(`/editor/api/drafts/${draft.id}`, {
+    method: 'PUT', body: { revision: draft.revision, fields: { ...draft.fields, title: 'Titolo rivisto' } },
+  });
+  assert.equal(saved.status, 200);
+  const response = await client.fetch(`/editor/preview/drafts/${draft.id}`);
+  const html = await response.text();
+  assert.equal(response.status, 200, html);
+  assert.match(html, /<html[^>]* lang="it"/);
+  assert.match(html, /<h1>Titolo rivisto<\/h1>/);
+  assert.match(html, /<link rel="canonical" href="https:\/\/andreasimonecosta\.dev\/it\/posts\/che-diamine-%C3%A8-un-mapped-type-omomorfo\/">/);
+  assert.equal((await editor.client().fetch(`/editor/preview/drafts/${draft.id}`)).status, 401);
 });

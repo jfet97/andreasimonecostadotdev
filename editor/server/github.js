@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { readArticle } from './article.js';
 import { fixedPathMessage } from './drafts.js';
 import { HttpError } from './http.js';
 
@@ -81,9 +82,24 @@ export class GitHub {
     return this.optional('GET', `git/ref/heads/${branch}`);
   }
 
-  /** @param {string} path @param {string} ref @returns {Promise<{ sha: string } | null>} */
+  /** @param {string} path @param {string} ref @returns {Promise<{ sha: string, type?: string, encoding?: string, content?: string } | null>} */
   file(path, ref) {
     return this.optional('GET', `contents/${encodePath(path)}?ref=${encodeURIComponent(ref)}`);
+  }
+
+  /**
+   * A text file exactly as Git stores it: the decoded text must hash to the blob ID GitHub gives.
+   * @param {string} path @param {string} ref @returns {Promise<{ sha: string, content: string } | null>}
+   */
+  async text(path, ref) {
+    const file = await this.file(path, ref);
+    if (!file) return null;
+    if (file.type !== 'file' || file.encoding !== 'base64' || typeof file.content !== 'string') {
+      throw new HttpError(422, `${path} is not a text file that the editor can open.`);
+    }
+    const content = Buffer.from(file.content, 'base64').toString('utf8');
+    if (blobSha(content) !== file.sha) throw new HttpError(422, `${path} is not UTF-8 text.`);
+    return { sha: file.sha, content };
   }
 
   /** @param {number} number */
@@ -143,6 +159,38 @@ export class Publisher {
   }
 
   /**
+   * Opens a published article for editing: reads its file on the base branch and starts a private draft
+   * from it, or returns the draft that already edits that file. Nothing is written to GitHub.
+   * @param {string} token @param {{ file: string, lang: 'en' | 'it', path: string }} article as the site lists it
+   * @returns {Promise<{ draft: import('./drafts.js').Draft, reused: boolean }>}
+   */
+  edit(token, article) {
+    const github = this.client(token);
+    // one at a time per file, so two clicks find or create the same draft
+    return this.store.lock(`file:${article.file}`, async () => {
+      const commit = (await github.request('GET', `git/ref/heads/${this.baseBranch}`)).object.sha;
+      const found = await github.text(article.file, commit);
+      if (!found) throw new HttpError(409, `${article.file} is not on ${this.baseBranch}. Reload the published list.`);
+      const source = readArticle(found.content);
+      const address = `${source.fields.lang === 'it' ? '/it' : ''}/posts/${encodeURIComponent(source.slug)}/`;
+      if (!source.published || source.fields.lang !== article.lang || address !== article.path) {
+        throw new HttpError(409, `${article.file} on ${this.baseBranch} is not the article the site shows. Wait for the site to update, then try again.`);
+      }
+      // the draft that edits this version, or one with an open pull request, which then shows any conflict
+      const current = (await this.store.list()).find((draft) => draft.path === article.file
+        && (draft.upstream?.sha === found.sha || draft.submission?.state === 'open'));
+      if (current) return { draft: current, reused: true };
+      const draft = await this.store.create({
+        fields: source.fields,
+        path: article.file,
+        source: { path: article.file, commit, sha: found.sha, content: found.content },
+        upstream: { sha: found.sha, commit },
+      });
+      return { draft, reused: false };
+    });
+  }
+
+  /**
    * @param {string} token @param {string} id @param {unknown} revision
    * @param {{ path: string, content: string }} file @param {string} title
    */
@@ -154,12 +202,20 @@ export class Publisher {
       if (draft.path && draft.path !== file.path) throw new HttpError(409, fixedPathMessage);
 
       // record a merge or a close first: an open pull request takes further changes, otherwise a new branch starts
-      ({ draft } = await this.#refresh(github, draft));
+      /** @type {any} */
+      let open;
+      ({ draft, pr: open } = await this.#refresh(github, draft));
       // one base commit for the check below and for a new branch, so the base cannot change in between
       const base = (await github.request('GET', `git/ref/heads/${this.baseBranch}`)).object.sha;
       const onBase = await github.file(file.path, base);
-      // only a merge of this draft may have created the file on the base branch
-      if (onBase && !draft.published) {
+      if (draft.upstream) {
+        // an article on the base branch: it must still be the version that this draft read or last merged
+        if (onBase?.sha !== draft.upstream.sha) {
+          if (open?.auto_merge) await this.#disableAutoMerge(github, open);
+          throw new HttpError(409, this.#staleMessage(file.path));
+        }
+      } else if (onBase && !draft.published) {
+        // only a merge of this draft may have created the file on the base branch
         throw new HttpError(409, draft.path
           ? `${file.path} is already on ${this.baseBranch} from another change. Close this draft's pull request and start a new draft.`
           : `${file.path} already exists on ${this.baseBranch}. Choose another slug.`);
@@ -167,12 +223,15 @@ export class Publisher {
       let submission = draft.submission;
       if (submission?.state !== 'open') {
         // nothing changed since the last merge: report it instead of opening an empty pull request
-        if (onBase?.sha === blobSha(file.content)) return this.#status(github, draft);
+        if (onBase?.sha === blobSha(file.content)) {
+          return { ...(await this.#status(github, draft)), warning: `${this.baseBranch} already has this version, so there is nothing to publish.` };
+        }
         const seq = (submission?.seq ?? 0) + 1;
         submission = { seq, branch: assertEditorBranch(`editor/${draft.id}-${seq}`), state: 'open' };
         draft = await this.store.record(draft, { submission, path: file.path });
       }
       const branch = assertEditorBranch(submission.branch);
+      const update = Boolean(draft.published || draft.upstream);
 
       let head = await github.ref(branch);
       if (!head) {
@@ -191,16 +250,16 @@ export class Publisher {
           base_tree: parent.tree.sha,
           tree: [{ path: file.path, mode: '100644', type: 'blob', content: file.content }],
         });
-        const verb = draft.published ? 'Update' : 'Publish';
+        const verb = update ? 'Update' : 'Publish';
         const commit = await github.request('POST', 'git/commits', {
           message: `${verb} "${title}"`, tree: tree.sha, parents: [head.object.sha],
         });
         await github.request('PATCH', `git/refs/heads/${assertEditorBranch(branch)}`, { sha: commit.sha, force: false });
       }
-      submission = { ...submission, revision: draft.revision };
+      submission = { ...submission, revision: draft.revision, blob: blobSha(file.content) };
       draft = await this.store.record(draft, { submission });
 
-      let pr = submission.pr ? await github.pull(submission.pr) : await this.#findOrOpen(github, branch, file.path, title);
+      let pr = submission.pr ? await github.pull(submission.pr) : await this.#findOrOpen(github, branch, file.path, title, update);
       this.#assertOurs(pr, branch);
       if (pr.title !== title) pr = await github.request('PATCH', `pulls/${pr.number}`, { title });
       submission = { ...submission, pr: pr.number, prNodeId: pr.node_id, prUrl: pr.html_url };
@@ -212,7 +271,7 @@ export class Publisher {
         pr = await github.pull(pr.number);
         this.#assertOurs(pr, branch);
       }
-      await this.#assertChanges(github, pr, file, Boolean(draft.published));
+      await this.#assertChanges(github, pr, file, draft);
       /** @type {string | undefined} */
       let warning;
       if (!pr.auto_merge) {
@@ -236,38 +295,53 @@ export class Publisher {
 
   /**
    * The pull request may change only the article file, to exactly the content the editor wrote. A first
-   * publication may only add the file, and the base branch must still not have it. Otherwise the editor
-   * turns auto-merge off and refuses to go on.
-   * @param {GitHub} github @param {any} pr @param {{ path: string, content: string }} file @param {boolean} published
+   * publication may only add the file, and the base branch must still not have it. An article that the
+   * base branch has may only be modified, and the base branch must still have the version that the draft
+   * read or last merged. Otherwise the editor turns auto-merge off and refuses to go on.
+   * @param {GitHub} github @param {any} pr @param {{ path: string, content: string }} file @param {import('./drafts.js').Draft} draft
    */
-  async #assertChanges(github, pr, file, published) {
+  async #assertChanges(github, pr, file, draft) {
     const refuse = async (/** @type {string} */ message) => {
-      if (pr.auto_merge) {
-        await github.graphql('mutation($id: ID!) { disablePullRequestAutoMerge(input: { pullRequestId: $id }) { clientMutationId } }', { id: pr.node_id });
-      }
+      await this.#disableAutoMerge(github, pr);
       throw new HttpError(409, message);
     };
     const diff = await github.request('GET', `compare/${encodeURIComponent(this.baseBranch)}...${pr.head.sha}`);
     const files = /** @type {{ filename: string, status: string, sha: string }[]} */ (diff.files ?? []);
-    const allowed = published ? ['added', 'modified'] : ['added'];
+    const allowed = draft.upstream ? ['modified'] : draft.published ? ['added', 'modified'] : ['added'];
     const only = files.length === 1 && files[0].filename === file.path && allowed.includes(files[0].status)
       && files[0].sha === blobSha(file.content);
     if (!only) await refuse(`Pull request #${pr.number} changes more than this article, or other content. Close it on GitHub, then publish again.`);
-    // another change may have added the same file to the base branch after this branch started
-    if (!published && (await github.file(file.path, this.baseBranch))) {
+    if (draft.upstream) {
+      // someone may have changed the article on the base branch while the pull request was open
+      if ((await github.file(file.path, this.baseBranch))?.sha !== draft.upstream.sha) await refuse(this.#staleMessage(file.path));
+    } else if (!draft.published && (await github.file(file.path, this.baseBranch))) {
+      // another change may have added the same file to the base branch after this branch started
       await refuse(`${file.path} is already on ${this.baseBranch} from another change. Close pull request #${pr.number} and start a new draft.`);
     }
   }
 
-  /** @param {GitHub} github @param {string} branch @param {string} path @param {string} title */
-  async #findOrOpen(github, branch, path, title) {
+  /** @param {GitHub} github @param {any} pr */
+  async #disableAutoMerge(github, pr) {
+    if (!pr.auto_merge) return;
+    await github.graphql('mutation($id: ID!) { disablePullRequestAutoMerge(input: { pullRequestId: $id }) { clientMutationId } }', { id: pr.node_id });
+  }
+
+  /** @param {string} path */
+  #staleMessage(path) {
+    return `${path} changed on ${this.baseBranch} after this draft read it, so publishing would undo that change. `
+      + 'Your text stays in this draft. Close its open pull request, if any, then choose Edit on the published article '
+      + 'to start from the current version and copy your changes there.';
+  }
+
+  /** @param {GitHub} github @param {string} branch @param {string} path @param {string} title @param {boolean} update */
+  async #findOrOpen(github, branch, path, title, update) {
     const find = async () => (await github.request('GET', `pulls?state=open&base=${encodeURIComponent(this.baseBranch)}&head=${encodeURIComponent(`${github.owner}:${branch}`)}`))[0];
     const existing = await find();
     if (existing) return existing;
     try {
       return await github.request('POST', 'pulls', {
         title, head: branch, base: this.baseBranch, maintainer_can_modify: false,
-        body: `Publishes \`${path}\` from the site editor. It merges after the required checks pass.`,
+        body: `${update ? 'Updates' : 'Publishes'} \`${path}\` from the site editor. It merges after the required checks pass.`,
       });
     } catch (error) {
       if (!(error instanceof GitHubError && error.status === 422)) throw error;
@@ -319,6 +393,8 @@ export class Publisher {
       draft: await this.store.record(draft, {
         submission: { ...submission, state: 'merged', mergeCommit: pr.merge_commit_sha },
         published: { revision: submission.revision ?? 0, mergedAt: pr.merged_at },
+        // the next publication must replace exactly this version; a submission from before blobs were recorded has none
+        ...(submission.blob ? { upstream: { sha: submission.blob, commit: pr.merge_commit_sha } } : {}),
       }),
     };
   }
@@ -333,8 +409,11 @@ export class Publisher {
   async #status(github, stored) {
     const { draft, pr } = await this.#refresh(github, stored);
     const submission = draft.submission;
-    if (!submission?.pr) return { state: draft.published ? 'published' : 'unpublished', revision: draft.revision };
-    const pull = { number: submission.pr, url: submission.prUrl, revision: submission.revision };
+    // the article changed on the base branch after this draft read or merged it: publishing would undo that change
+    const stale = Boolean(draft.upstream && draft.path && (await github.file(draft.path, this.baseBranch))?.sha !== draft.upstream.sha);
+    const pull = submission?.pr ? { number: submission.pr, url: submission.prUrl, revision: submission.revision } : undefined;
+    if (stale) return { state: 'stale', pull, open: Boolean(pull && submission?.state === 'open'), revision: draft.revision };
+    if (!submission?.pr) return { state: draft.published || draft.source ? 'published' : 'unpublished', revision: draft.revision };
     if (submission.state === 'closed') return { state: 'closed', pull, revision: draft.revision };
     if (submission.state === 'merged') {
       const runs = submission.mergeCommit ? await github.checks(submission.mergeCommit) : [];

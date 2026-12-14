@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import { chromium } from 'playwright';
-import { owner, startEditor } from './harness.js';
+import { legacy, owner, startEditor } from './harness.js';
 
 /** @type {Awaited<ReturnType<typeof startEditor>>} */
 let editor;
@@ -131,13 +131,13 @@ test('the list shows the site\'s published articles apart from the drafts, and r
   const published = page.locator('#published li');
   await published.nth(2).waitFor();
   assert.equal(await published.count(), 3);
-  assert.equal(await page.locator('#published-state').textContent(), '3 on the site: 2 English, 1 Italiano.');
+  assert.equal(await page.locator('#published-state').textContent(), '3 on the site: 1 English, 2 Italiano.');
   const newest = published.first().locator('a');
-  assert.equal(await newest.getAttribute('href'), `${editor.site.url}/posts/the-newest-article/`);
+  assert.equal(await newest.getAttribute('href'), `${editor.site.url}/it/posts/un-articolo-mdx/`);
   assert.equal(await newest.getAttribute('target'), '_blank');
   // titles are text, never markup
-  const italian = published.nth(1).locator('strong');
-  assert.equal(await italian.textContent(), 'Un articolo <b>in italiano</b>');
+  const italian = published.first().locator('strong');
+  assert.equal(await italian.textContent(), 'Un articolo <b>in MDX</b>');
   assert.equal(await italian.getAttribute('lang'), 'it');
   assert.equal(await page.locator('#published b').count(), 0);
   assert.equal(await page.locator('#drafts li', { hasText: 'A private draft' }).count(), 1, 'drafts stay in their own list');
@@ -156,6 +156,49 @@ test('the list shows the site\'s published articles apart from the drafts, and r
   await page.locator('#published-retry').click();
   await published.nth(2).waitFor();
   assert.equal(await page.locator('#published-retry').isVisible(), false);
+  await context.close();
+});
+
+test('Edit opens a published article in a private draft, and the same draft the next time', async () => {
+  const { context, page } = await signedIn();
+  const writes = editor.github.writes.length;
+  const published = page.locator('#published li');
+  await published.nth(2).waitFor();
+  assert.equal(await page.locator('#published button', { hasText: 'Edit' }).count(), 2, 'one Edit per Markdown article');
+  assert.equal(await published.first().locator('.not-editable').textContent(), 'MDX: edit it on GitHub');
+  assert.equal(await published.first().locator('button').count(), 0);
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'the list fits a phone');
+
+  await page.getByRole('button', { name: 'Edit Che diamine è un mapped type omomorfo?' }).click();
+  await page.locator('#draft-view').waitFor();
+  const id = /** @type {string} */ (/[0-9a-f]{16}/.exec(page.url())?.[0]);
+  assert.equal(await page.locator('#title').inputValue(), 'Che diamine è un mapped type omomorfo?');
+  assert.equal(await page.locator('#translation').inputValue(), 'homomorphic-mapped-type');
+  assert.equal(await page.locator('#slug').inputValue(), 'che-diamine-è-un-mapped-type-omomorfo');
+  assert.equal(await page.locator('#slug').evaluate((slug) => /** @type {HTMLInputElement} */ (slug).readOnly), true, 'the address is fixed');
+  assert.equal(await page.locator('input[name="lang"][value="it"]').isChecked(), true);
+  assert.equal(await page.locator('input[name="lang"][value="en"]').isDisabled(), true);
+  assert.equal(await page.locator('#draft-source').textContent(),
+    `Edits the published file content/posts/${legacy.it}. Changes stay private until you publish them.`);
+  await page.locator('#publish-state', { hasText: 'Published.' }).waitFor();
+
+  const body = `${await page.locator('#body').inputValue()}\nUna riga in più.\n`;
+  await page.locator('#body').fill(body);
+  await page.locator('#save-state', { hasText: 'Saved privately' }).waitFor();
+  assert.equal((await stored(page, id)).fields.body, body);
+  assert.equal(editor.github.writes.length, writes, 'nothing went to GitHub');
+
+  await page.locator('#draft-view a.back').click();
+  await page.locator('#drafts li', { hasText: 'edit of a published article' }).waitFor();
+  await page.getByRole('button', { name: 'Edit Che diamine è un mapped type omomorfo?' }).click();
+  await page.waitForURL(new RegExp(`#/drafts/${id}$`));
+  assert.equal(await page.locator('#body').inputValue(), body, 'the same draft opens with its text');
+
+  // an MDX article cannot be opened, even by a crafted request
+  const refused = await page.evaluate(async () => (await fetch('/editor/api/published/edit', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ source: 'Un articolo MDX.it.mdx' }),
+  })).status);
+  assert.equal(refused, 422);
   await context.close();
 });
 

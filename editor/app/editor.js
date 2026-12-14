@@ -3,10 +3,10 @@
  * @typedef {{ title: string, description: string, lang: 'en' | 'it', slug: string, date: string, translation: string,
  *   series: string[], categories: string[], tags: string[], body: string }} Fields
  * @typedef {{ id: string, revision: number, fields: Fields, path: string | null, published: object | null,
- *   submission: { state: string, pr?: number, prUrl?: string } | null }} Draft
+ *   submission: { state: string, pr?: number, prUrl?: string } | null, source?: { path: string } | null }} Draft
  * @typedef {{ state: string, revision: number, pull?: { number: number, url: string, revision?: number },
  *   checks?: { name: string, status: string, conclusion: string | null, url: string }[],
- *   autoMerge?: boolean, release?: string, warning?: string }} Status
+ *   autoMerge?: boolean, open?: boolean, release?: string, warning?: string }} Status
  */
 
 const element = (/** @type {string} */ id) => /** @type {HTMLElement} */ (document.getElementById(id));
@@ -340,6 +340,12 @@ function describe(status) {
     case 'checks-passed': parts.push('Checks passed on ', pr(), status.autoMerge ? '. GitHub is merging it.' : '. It is waiting to merge.'); break;
     case 'behind': parts.push(pr(), ' is behind main. Publish again to update it.'); break;
     case 'conflict': parts.push(pr(), ' conflicts with main. Resolve it on GitHub.'); break;
+    case 'stale': {
+      const restart = 'choose Edit on the published article to start from the current version, and copy your changes there.';
+      parts.push(`${state.draft?.path} changed on main after this draft read it, so Publish would undo that change and is blocked. Your text stays here. `);
+      parts.push(...(status.open ? ['Close ', pr(), ` on GitHub, then ${restart}`] : [`To go on, ${restart}`]));
+      break;
+    }
     case 'closed': parts.push(pr(), ' was closed without merging. Publish again to open a new one.'); break;
     case 'merged':
       parts.push('Merged ', pr(), '. ');
@@ -457,7 +463,7 @@ async function showPublished(view) {
   retry.hidden = true;
   element('published').replaceChildren();
   try {
-    const { posts } = /** @type {{ posts: { title: string, date: string, lang: 'en' | 'it', url: string }[] }} */ (await api('/api/published'));
+    const { posts } = /** @type {{ posts: { title: string, date: string, lang: 'en' | 'it', url: string, source?: string, editable: boolean }[] }} */ (await api('/api/published'));
     if (state.view !== view) return;
     const count = (/** @type {string} */ lang) => posts.filter((post) => post.lang === lang).length;
     status.textContent = posts.length
@@ -472,7 +478,10 @@ async function showPublished(view) {
       });
       const tab = Object.assign(document.createElement('span'), { className: 'visually-hidden', textContent: ' (opens in a new tab)' });
       link.append(title, meta, tab);
+      item.className = 'published-item';
       item.append(link);
+      if (post.editable && post.source) item.append(editButton(post.title, post.source, view));
+      else if (post.source) item.append(Object.assign(document.createElement('span'), { className: 'not-editable', textContent: 'MDX: edit it on GitHub' }));
       return item;
     }));
   } catch (error) {
@@ -483,6 +492,28 @@ async function showPublished(view) {
     retry.hidden = false;
   }
 }
+
+/** Opens the published file in a private draft: a new one, or the one that already edits it. @param {string} title @param {string} source @param {number} view */
+function editButton(title, source, view) {
+  const button = Object.assign(document.createElement('button'), { type: 'button', className: 'quiet' });
+  button.append('Edit', Object.assign(document.createElement('span'), { className: 'visually-hidden', textContent: ` ${title}` }));
+  button.addEventListener('click', async () => {
+    button.disabled = true;
+    clearError();
+    try {
+      const { draft } = await api('/api/published/edit', { method: 'POST', body: { source } });
+      if (state.view === view) location.hash = `#/drafts/${draft.id}`;
+    } catch (error) {
+      if (state.view !== view) return;
+      report(error);
+      element('error').scrollIntoView({ block: 'nearest' });
+    } finally {
+      button.disabled = false;
+    }
+  });
+  return button;
+}
+
 element('published-retry').addEventListener('click', () => {
   if (!element('list-view').hidden) void showPublished(state.view);
 });
@@ -500,7 +531,7 @@ async function showList(view) {
     const link = Object.assign(document.createElement('a'), { href: `#/drafts/${draft.id}` });
     const title = Object.assign(document.createElement('strong'), { textContent: draft.title || 'Untitled draft' });
     const state = draft.submission?.state === 'open' ? `pull request #${draft.submission.pr} open`
-      : draft.published ? 'published' : 'private draft';
+      : draft.published ? 'published' : draft.editing ? 'edit of a published article' : 'private draft';
     const meta = Object.assign(document.createElement('span'), {
       textContent: `${draft.lang === 'it' ? 'Italiano' : 'English'}, ${state}, edited ${dateFormat.format(new Date(draft.updatedAt))}`,
     });
@@ -524,6 +555,9 @@ async function showDraft(id, view) {
   element('publish-state').textContent = '';
   element('checks').replaceChildren();
   setSaveState(`Saved privately, version ${draft.revision}`);
+  const source = element('draft-source');
+  source.hidden = !draft.source;
+  source.textContent = draft.source ? `Edits the published file ${draft.source.path}. Changes stay private until you publish them.` : '';
   document.title = `${draft.fields.title || 'Untitled draft'} | Site editor`;
   element('draft-view').hidden = false;
   schedulePreview(0);

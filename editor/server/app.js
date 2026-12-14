@@ -2,13 +2,13 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { extname } from 'node:path';
-import { articleFile, problems } from './article.js';
+import { draftFile, problems } from './article.js';
 import { Auth, loginCookie, sessionCookie } from './auth.js';
 import { DraftStore } from './drafts.js';
 import { GitHubError, Publisher } from './github.js';
 import { HttpError, cookie, cookies, documentCsp, escapeHtml, readJson, send, sendJson } from './http.js';
 import { PreviewError, Previewer } from './preview.js';
-import { publishedArticles } from './published.js';
+import { publishedArticles, publishedSource } from './published.js';
 
 /** @typedef {import('./http.js').Request} Request @typedef {import('./http.js').Response} Response */
 
@@ -86,6 +86,7 @@ const summary = (draft) => ({
   updatedAt: draft.updatedAt,
   submission: draft.submission && { state: draft.submission.state, pr: draft.submission.pr, url: draft.submission.prUrl },
   published: Boolean(draft.published),
+  editing: Boolean(draft.source),
 });
 
 /**
@@ -185,6 +186,12 @@ export async function createEditor(config) {
     if (path === '/editor/api/published' && method === 'GET') {
       return sendJson(res, 200, { site: config.siteOrigin, posts: await publishedArticles(config.siteOrigin) });
     }
+    if (path === '/editor/api/published/edit' && method === 'POST') {
+      const { source } = (await readJson(req)) ?? {};
+      const article = await publishedSource(config.siteOrigin, source);
+      const { draft, reused } = await publisher.edit(session.token, article);
+      return sendJson(res, reused ? 200 : 201, { draft, reused });
+    }
     if (path === '/editor/api/drafts') {
       if (method === 'GET') return sendJson(res, 200, { drafts: (await store.list()).map(summary) });
       if (method === 'POST') return sendJson(res, 201, { draft: await store.create() });
@@ -201,7 +208,7 @@ export async function createEditor(config) {
       if (!action && method === 'DELETE') {
         const { revision } = await readJson(req);
         const status = await publisher.status(session.token, id);
-        if (status.state.startsWith('checks') || status.state === 'behind' || status.state === 'conflict') {
+        if (status.state.startsWith('checks') || status.state === 'behind' || status.state === 'conflict' || status.open) {
           throw new HttpError(409, `Pull request #${status.pull?.number} is still open. Merge or close it first.`);
         }
         await store.remove(id, revision);
@@ -213,8 +220,9 @@ export async function createEditor(config) {
         const draft = await store.require(id);
         const found = problems(draft.fields);
         if (found.length) throw new HttpError(422, 'Fix the article before publishing.', { problems: found });
+        const file = draftFile(draft);
         console.info(`Publishing draft ${id} revision ${draft.revision}.`);
-        return sendJson(res, 200, await publisher.publish(session.token, id, revision, articleFile(draft.fields), draft.fields.title));
+        return sendJson(res, 200, await publisher.publish(session.token, id, revision, file, draft.fields.title));
       }
     }
 
@@ -238,8 +246,9 @@ export async function createEditor(config) {
     let html;
     try {
       if (found.length) throw new PreviewError(found.map(({ message }) => message).join('\n'));
-      html = await previewer.render(articleFile(draft.fields).content);
+      html = await previewer.render(draftFile(draft).content);
     } catch (error) {
+      if (error instanceof HttpError) error = new PreviewError(error.message);
       if (!(error instanceof PreviewError)) throw error;
       const message = `<!doctype html><html lang="en"><meta charset="utf-8"><title>Preview failed</title><h1>The preview could not be built</h1><pre>${escapeHtml(error.message)}</pre></html>`;
       return send(res, 422, headers, message);

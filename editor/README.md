@@ -59,8 +59,9 @@ named `editor/<draft>-<n>`, opens or updates a pull request against `main`, and
 asks GitHub to merge it (squash) when the required checks pass. Before that, it
 checks that the pull request still merges that branch into `main` and changes
 only this article, to the content it wrote; auto-merge is bound to that head
-commit. A file that is already on `main` and was not published by this draft is
-never replaced. If GitHub reports the pull request ready, the editor merges it
+commit. A file that is already on `main` is replaced only by a draft that
+published it or opened it from the published list, and only while `main` still
+has the version (Git blob ID) that the draft read or last merged. If GitHub reports the pull request ready, the editor merges it
 only when the `Verify site` job from GitHub Actions passed on the same head.
 The editor shows the state of that job, a branch behind `main`, conflicts, the
 merge and the result of the `publish` job. Publishing again is safe: the editor
@@ -70,12 +71,31 @@ workflow builds the site image and the server pulls it as before.
 
 **Published articles.** The list page also shows the articles the site
 publishes, in both languages, with links to their pages. The site build writes
-their titles, dates, languages and paths to `/posts.json`, from the same
-published articles as its pages and feeds. The editor reads only that file, on
-`EDITOR_SITE_ORIGIN`, with a time and size limit and without following
-redirects, and links only to pages on that origin. The list is read-only: it
-does not open published files for editing. If the site cannot be reached, the
-list says so and offers a retry; drafts keep working.
+their titles, dates, languages, paths and file names to `/posts.json`, from the
+same published articles as its pages and feeds. The editor reads only that
+file, on `EDITOR_SITE_ORIGIN`, with a time and size limit and without following
+redirects, and links only to pages on that origin. If the site cannot be
+reached, the list says so and offers a retry; drafts keep working.
+
+**Editing published articles.** Each Markdown article in the list has an Edit
+button. The editor accepts only a file name that the site's current
+`/posts.json` lists: a `.md` name in `content/posts`, with no folder. It reads
+that file from the newest `main` commit, checks that its language and address
+match the site, and starts a private draft with it, or opens the draft that
+already edits that version. The draft records the file's path, the commit and
+blob ID it read, and the file itself. The file name, slug and language stay
+fixed, so the address and the comments stay with the article. Publish changes
+only the front matter lines of the details that changed, adds new details at
+the end, and keeps every other line (such as `author`, `featuredImage` and
+`images`) and an unchanged text byte for byte; it reads the result back to check
+this. The editor refuses front matter it cannot rewrite safely: it accepts one
+`key: value` pair per line, with a JSON string, a JSON list of strings, `true`,
+`false` or one word, which YAML reads as JSON does. MDX articles only open on
+the site. The pull request may only modify that file. If `main` has another
+version than the one the draft read or last merged, for example after an edit
+on GitHub, Publish is refused and auto-merge is turned off; the draft keeps its
+text, and Edit starts a new draft from the current version. Opening, saving and
+previewing never write to GitHub.
 
 ## Provision
 
