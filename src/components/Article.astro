@@ -38,16 +38,21 @@ const relatedId = series ? `${lang === 'it' ? 'vedi-anche-in' : 'see-also-in'}-$
     </header>
     <div class="reading-grid">
       {sections.length > 1 && (
-        <aside class="contents">
-          <nav aria-label={labels.contents}>
-            <details open>
-              <summary>{labels.contents}</summary>
+        <div class="contents">
+          <details open>
+            <summary id="article-contents">{labels.contents}</summary>
+            <nav aria-labelledby="article-contents">
               <ul role="list">
                 {sections.map(({ text, slug, depth }) => <li class:list={[{ 'contents-subsection': depth > firstDepth }]}><a href={`#${encodeURIComponent(slug)}`}>{text}</a></li>)}
               </ul>
-            </details>
-          </nav>
-        </aside>
+            </nav>
+          </details>
+          <script is:inline>
+            if (matchMedia('(max-width: 53rem)').matches) {
+              document.currentScript.previousElementSibling.open = false;
+            }
+          </script>
+        </div>
       )}
       <article class="prose reading-body" data-article>
         <Content />
@@ -69,8 +74,6 @@ const relatedId = series ? `${lang === 'it' ? 'vedi-anche-in' : 'see-also-in'}-$
 </SiteLayout>
 <script>
   const italian = document.documentElement.lang === 'it';
-  const contents = document.querySelector<HTMLDetailsElement>('.contents details');
-  if (contents && matchMedia('(max-width: 53rem)').matches) contents.open = false;
   if (navigator.clipboard) {
     for (const pre of document.querySelectorAll<HTMLPreElement>('[data-article] pre')) {
       if (pre.closest('[data-ocaml-playground]')) continue;
@@ -92,5 +95,85 @@ const relatedId = series ? `${lang === 'it' ? 'vedi-anche-in' : 'see-also-in'}-$
         window.setTimeout(() => { button.textContent = italian ? 'Copia codice' : 'Copy code'; }, 1800);
       });
     }
+  }
+</script>
+<script>
+  const contents = document.querySelector<HTMLDetailsElement>('.contents details');
+  const outline = contents?.querySelector('nav');
+  const article = document.querySelector<HTMLElement>('[data-article]');
+  if (contents && outline && article) {
+    const root = document.documentElement;
+    const sections = [...outline.querySelectorAll('a')].flatMap((link) => {
+      const heading = document.getElementById(decodeURIComponent(link.hash.slice(1)));
+      if (!heading || !article.contains(heading)) return [];
+      heading.tabIndex = -1;
+      return [{ link, heading }];
+    });
+
+    let current: HTMLAnchorElement | undefined;
+    let fragment: { link: HTMLAnchorElement; heading: HTMLElement; y: number } | undefined;
+    let frame = 0;
+
+    const updateCurrent = () => {
+      frame = 0;
+      if (!contents.open && !fragment) return;
+      const y = window.scrollY;
+      const padding = parseFloat(getComputedStyle(root).scrollPaddingTop);
+      const end = root.scrollHeight - root.clientHeight;
+      if (fragment && Math.abs(fragment.y - y) > 1) {
+        const destination = Math.max(0, Math.min(end, y + fragment.heading.getBoundingClientRect().top - padding));
+        if (Math.abs(destination - y) > 1) fragment = undefined;
+        else fragment.y = y;
+      }
+      if (!contents.open) return;
+
+      const line = padding + 1;
+      const atEnd = y > 1 && y >= end - 1;
+      const section = atEnd
+        ? sections.at(-1)
+        : sections.findLast(({ heading }) => heading.getBoundingClientRect().top <= line);
+      const next = fragment?.link ?? section?.link;
+      if (next === current) return;
+
+      current?.removeAttribute('aria-current');
+      current = next;
+      if (!current) return;
+
+      current.setAttribute('aria-current', 'location');
+      if (!outline.contains(document.activeElement) && outline.scrollHeight > outline.clientHeight) {
+        const bounds = outline.getBoundingClientRect();
+        const link = current.getBoundingClientRect();
+        if (link.top < bounds.top) outline.scrollTop += link.top - bounds.top;
+        if (link.bottom > bounds.bottom) outline.scrollTop += link.bottom - bounds.bottom;
+      }
+    };
+
+    const schedule = () => { if (!frame) frame = requestAnimationFrame(updateCurrent); };
+    const syncFragment = () => {
+      // keep an explicit destination even if its heading cannot reach the reading line
+      const target = sections.find(({ heading }) => heading.matches(':target'));
+      fragment = target && { ...target, y: window.scrollY };
+      schedule();
+    };
+    const navigation = performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined;
+    const syncInitialPosition = navigation?.type === 'back_forward' ? schedule : syncFragment;
+
+    outline.addEventListener('click', (event) => {
+      // a second visit to the same fragment does not fire hashchange
+      if (event.target instanceof HTMLAnchorElement && event.target.hash === location.hash
+        && !event.defaultPrevented && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
+        requestAnimationFrame(syncFragment);
+      }
+    });
+    contents.addEventListener('toggle', schedule);
+    window.addEventListener('scroll', schedule, { passive: true });
+    window.addEventListener('resize', schedule);
+    window.addEventListener('hashchange', syncFragment);
+    window.addEventListener('pageshow', (event) => {
+      if (event.persisted) schedule();
+      else syncInitialPosition();
+    });
+    new ResizeObserver(schedule).observe(article);
+    syncInitialPosition();
   }
 </script>
