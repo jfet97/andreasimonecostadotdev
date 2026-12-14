@@ -2,7 +2,7 @@ name: Publish site image
 
 on:
   push:
-    branches: [master]
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   publish:
-    if: github.ref == 'refs/heads/master'
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 15
     env:
@@ -54,10 +54,10 @@ jobs:
         run: |
           printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           docker push "$IMAGE:sha-$GITHUB_SHA"
-          master_tip=$(git ls-remote --exit-code origin refs/heads/master | cut -f1)
-          test -n "$master_tip"
-          if [ "$master_tip" != "$GITHUB_SHA" ]; then
-            printf '%s\n' 'This commit is no longer the master tip. Leaving latest unchanged.'
+          main_tip=$(git ls-remote --exit-code origin refs/heads/main | cut -f1)
+          test -n "$main_tip"
+          if [ "$main_tip" != "$GITHUB_SHA" ]; then
+            printf '%s\n' 'This commit is no longer the main tip. Leaving latest unchanged.'
             exit 0
           fi
           docker tag "$IMAGE:sha-$GITHUB_SHA" "$IMAGE:latest"
