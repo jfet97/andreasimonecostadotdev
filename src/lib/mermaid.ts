@@ -25,10 +25,15 @@ async function open() {
   const browser = await chromium.launch().catch((error: Error) => {
     throw new Error(`Mermaid diagrams need Playwright's Chromium. Run \`npx playwright install chromium-headless-shell\`.\n${error.message}`);
   });
-  const page = await browser.newPage();
-  await page.route('**', (route) => route.abort());
-  await page.addScriptTag({ path: script });
-  return { browser, page };
+  try {
+    const page = await browser.newPage();
+    await page.route('**', (route) => route.abort());
+    await page.addScriptTag({ path: script });
+    return { browser, page };
+  } catch (error) {
+    await browser.close().catch(() => {});
+    throw error;
+  }
 }
 
 function close() {
