@@ -11,18 +11,23 @@
 </head>
 <body>
 <header class="bar">
-  <a class="brand" href="#/">Site editor</a>
-  <div class="bar-controls">
-    <label class="theme-control">
-      <span class="visually-hidden">Color theme</span>
-      <select id="theme">
-        <option value="system">System</option>
-        <option value="light">Light</option>
-        <option value="dark">Dark</option>
-      </select>
-    </label>
-    <span id="account" class="muted"></span>
-    <button type="button" id="sign-out" class="quiet">Sign out</button>
+  <div class="bar-inner">
+    <a class="brand" href="#/">Site editor</a>
+    <div class="bar-controls">
+      <label class="theme-control">
+        <span class="visually-hidden">Color theme</span>
+        <select id="theme">
+          <option value="system">System</option>
+          <option value="light">Light</option>
+          <option value="dark">Dark</option>
+        </select>
+      </label>
+      <div class="account">
+        <span class="visually-hidden">Signed in as</span>
+        <span id="account" class="muted"></span>
+        <button type="button" id="sign-out" class="quiet">Sign out</button>
+      </div>
+    </div>
   </div>
 </header>
 
@@ -33,12 +38,25 @@
   </p>
 
   <section id="list-view" class="list-view" aria-labelledby="list-title" hidden>
-    <div class="list-head">
-      <h1 id="list-title">Drafts</h1>
-      <button type="button" id="new-draft" class="primary">New draft</button>
-    </div>
-    <p id="list-empty" class="muted" hidden>No drafts yet. Start one, and it is saved privately as you write.</p>
-    <ul id="drafts" class="drafts" role="list"></ul>
+    <h1 id="list-title" class="visually-hidden">Articles</h1>
+    <section class="list-section" aria-labelledby="drafts-title">
+      <div class="list-head">
+        <h2 id="drafts-title">Drafts</h2>
+        <button type="button" id="new-draft" class="primary">New draft</button>
+      </div>
+      <p id="list-empty" class="muted" hidden>No drafts yet. Start one, and it is saved privately as you write.</p>
+      <ul id="drafts" class="articles" role="list"></ul>
+    </section>
+    <section class="list-section" aria-labelledby="published-title">
+      <div class="list-head">
+        <h2 id="published-title">Published articles</h2>
+      </div>
+      <div class="published-state">
+        <p id="published-state" role="status"></p>
+        <button type="button" id="published-retry" class="quiet" hidden>Try again</button>
+      </div>
+      <ul id="published" class="articles" role="list"></ul>
+    </section>
   </section>
 
   <section id="draft-view" class="draft-view" aria-labelledby="draft-title" hidden>

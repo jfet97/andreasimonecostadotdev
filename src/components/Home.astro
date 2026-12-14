@@ -15,7 +15,10 @@ const [featured, ...remaining] = published;
   <div>
     <h1 id="home-title">Andrea Simone<br /> Costa<span>.</span></h1>
     <p>{labels.introduction}</p>
-    <a class="action-link" href={localPath(lang, '/posts/')}>{labels.all} <span aria-hidden="true">↗</span></a>
+    <div class="hero-links">
+      <a class="action-link" href={localPath(lang, '/posts/')}>{labels.all} <span aria-hidden="true">↗</span></a>
+      <a class="editor-link" href="/editor/" rel="nofollow">{labels.editor}</a>
+    </div>
   </div>
   <div class="portrait">
     <ResponsiveImage src="/images/avatar.jpg" alt={author} widths={[96, 180, 300, 450, 600]} sizes="(max-width: 38rem) 15vw, (max-width: 71rem) 26vw, 18rem" priority />

@@ -12,6 +12,7 @@ import { join } from 'node:path';
  * @property {string} baseBranch protected branch that pull requests target
  * @property {string} requiredCheck GitHub Actions job that must pass before a pull request merges
  * @property {string} releaseCheck GitHub Actions job that publishes the site after a merge
+ * @property {string} siteOrigin public origin of the site, which lists its published articles
  * @property {string} dataDir private folder for drafts
  * @property {string} tmpDir folder for preview builds
  * @property {string} githubUrl GitHub web origin, for OAuth
@@ -62,6 +63,7 @@ export function loadConfig(env = process.env) {
     baseBranch,
     requiredCheck: env.EDITOR_REQUIRED_CHECK?.trim() || 'Verify site',
     releaseCheck: env.EDITOR_RELEASE_CHECK?.trim() || 'publish',
+    siteOrigin: origin('EDITOR_SITE_ORIGIN', 'https://andreasimonecosta.dev'),
     dataDir: required('EDITOR_DATA_DIR'),
     tmpDir: env.EDITOR_TMP_DIR?.trim() || join(tmpdir(), 'site-editor'),
     githubUrl: origin('EDITOR_GITHUB_URL', 'https://github.com'),

@@ -68,6 +68,15 @@ reuses the open pull request, skips unchanged commits and opens no pull request
 when nothing changed since the last merge. After the merge, the existing
 workflow builds the site image and the server pulls it as before.
 
+**Published articles.** The list page also shows the articles the site
+publishes, in both languages, with links to their pages. The site build writes
+their titles, dates, languages and paths to `/posts.json`, from the same
+published articles as its pages and feeds. The editor reads only that file, on
+`EDITOR_SITE_ORIGIN`, with a time and size limit and without following
+redirects, and links only to pages on that origin. The list is read-only: it
+does not open published files for editing. If the site cannot be reached, the
+list says so and offers a retry; drafts keep working.
+
 ## Provision
 
 These steps need the site owner's GitHub account, the site's DNS and access to
@@ -152,5 +161,6 @@ before publication.
 | `EDITOR_BASE_BRANCH` | Branch that pull requests target. Default: `main`. |
 | `EDITOR_REQUIRED_CHECK` | GitHub Actions job that must pass before a merge. Default: `Verify site`. |
 | `EDITOR_RELEASE_CHECK` | GitHub Actions job that publishes the site after a merge. Default: `publish`. |
+| `EDITOR_SITE_ORIGIN` | The public site's origin, which serves `/posts.json`. The compose file sets it from `SITE_HOST`. Default: `https://andreasimonecosta.dev`. |
 | `EDITOR_TMP_DIR` | Folder for preview assets and caches. Default: the system temp folder. |
 | `EDITOR_HOST`, `EDITOR_PORT` | Listening address. Default: `0.0.0.0:8080`. |

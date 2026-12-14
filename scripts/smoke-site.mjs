@@ -25,16 +25,19 @@ await image.body?.cancel();
 
 const editions = [
   {
-    lang: 'en', archive: '/posts/', feed: '/index.xml', sitemap: '/en/sitemap.xml',
+    lang: 'en', home: '/', archive: '/posts/', feed: '/index.xml', sitemap: '/en/sitemap.xml',
     article: '/posts/what-the-heck-is-a-homomorphic-mapped-type/',
   },
   {
-    lang: 'it', archive: '/it/posts/', feed: '/it/index.xml', sitemap: '/it/sitemap.xml',
+    lang: 'it', home: '/it/', archive: '/it/posts/', feed: '/it/index.xml', sitemap: '/it/sitemap.xml',
     article: '/it/posts/che-diamine-%C3%A8-un-mapped-type-omomorfo/',
   },
 ];
 
 const sitemapIndex = await (await get('/sitemap.xml')).text();
+const index = await get('/posts.json');
+assert.match(index.headers.get('content-type') ?? '', /^application\/json\b/, '/posts.json should be JSON');
+const { posts } = await index.json();
 
 for (const edition of editions) {
   assert.ok(
@@ -54,6 +57,10 @@ for (const edition of editions) {
   const archive = await (await get(edition.archive)).text();
   assert.ok(archive.includes(`href="${edition.article}"`), `${edition.archive} should link to the public article`);
   assert.ok(!archive.includes(draft), `${edition.archive} should exclude drafts`);
+  const listed = posts.find((post) => post.path === edition.article);
+  assert.equal(listed?.lang, edition.lang, `/posts.json should list ${edition.article}`);
+  const home = await (await get(edition.home)).text();
+  assert.ok(home.includes('href="/editor/"'), `${edition.home} should link to the editor`);
 
   for (const path of [edition.feed, edition.sitemap]) {
     const xml = await (await get(path)).text();
@@ -62,6 +69,8 @@ for (const edition of editions) {
   }
 }
 
+assert.ok(!posts.some((post) => post.path === draft), '/posts.json should exclude drafts');
+
 const missing = await (await get(draft, 404)).text();
 assert.ok(missing.includes('Page not found'), 'the static origin should serve the site 404');
-console.log('Site smoke checks passed: health, images, bilingual article URLs, comments provider, feeds, sitemaps and draft exclusion.');
+console.log('Site smoke checks passed: health, images, bilingual article URLs, comments provider, feeds, sitemaps, article index, editor link and draft exclusion.');
