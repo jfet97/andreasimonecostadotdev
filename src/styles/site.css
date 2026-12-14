@@ -235,14 +235,14 @@ img { max-width: 100%; height: auto; }
 .contents { min-width: 0; justify-self: start; }
 .contents summary {
   cursor: pointer;
+  inline-size: fit-content;
+  max-inline-size: 100%;
   min-block-size: 2.75rem;
-  padding: .7rem .75rem;
-  border: 1px solid var(--rule);
-  border-radius: .35rem;
-  background: var(--paper);
-  font: 650 .85rem/1.4 var(--sans);
+  padding: .75rem 0;
+  color: var(--muted);
+  font: 560 .82rem/1.4 var(--sans);
 }
-.contents summary:hover { border-color: var(--accent); color: var(--accent); }
+.contents summary:hover { color: var(--accent); }
 .contents ul { padding: 0; list-style: none; margin: .5rem 0 0; }
 .contents li { font-size: .82rem; line-height: 1.4; }
 .contents .contents-subsection { padding-inline-start: .65rem; }
