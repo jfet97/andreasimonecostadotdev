@@ -1,18 +1,17 @@
-+++
-author = "Andrea Simone Costa"
-title = "Parsing raw data with existential types"
-date = "2024-07-17"
-description = "How to parse raw data with TypeScript using existential types as result type."
-categories = ["typescript"]
-series = ["TypeScript"]
-published = true
-tags = [
-    "existential types",
-    "parsing",
-]
-featuredImage = "/images/existentials/copertina_1.png"
-images = ["/images/existentials/copertina_1.png"]
-+++
+---
+author: "Andrea Simone Costa"
+title: "Parsing raw data with existential types"
+date: "2024-07-17"
+description: "How to parse raw data with TypeScript using existential types as result type."
+categories: ["typescript"]
+series: ["TypeScript"]
+published: true
+tags: ["existential types", "parsing"]
+featuredImage: "/images/existentials/copertina_1.png"
+images: ["/images/existentials/copertina_1.png"]
+lang: "en"
+slug: "parsing-raw-data-with-existential-types"
+---
 
 _Disclaimer: parsing and validation of raw data is already well taken care of by libraries like [Zod](https://zod.dev/), [effect/schema](https://github.com/Effect-TS/effect/tree/main/packages/schema) and many others. The goal of this article is simply to provide another perspective on existential types. The idea for this article came from [here](https://www.cs.ox.ac.uk/projects/gip/school/tc.hs), where the technique I'm going to present is used to type a function from untyped to typed lambda calculus._
 

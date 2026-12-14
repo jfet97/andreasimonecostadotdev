@@ -1,0 +1,38 @@
+services:
+  playground:
+    image: ${PLAYGROUND_IMAGE:-personal-ocaml-playground:local}
+    restart: unless-stopped
+    user: "101:101"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,noexec,size=8m,mode=1777
+    pids_limit: 64
+    mem_limit: 96m
+    cpus: 1.0
+    logging:
+      driver: local
+      options:
+        max-size: "5m"
+        max-file: "3"
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, http://127.0.0.1:8080/index.html]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+      start_period: 5s
+      start_interval: 1s
+    networks: [ingress]
+    labels:
+      traefik.enable: "true"
+      traefik.docker.network: traefik-net
+      traefik.http.routers.personal-ocaml-playground.rule: Host(`${PLAYGROUND_HOST:?Set PLAYGROUND_HOST to the chosen runner hostname}`)
+      traefik.http.routers.personal-ocaml-playground.entrypoints: websecure
+      traefik.http.routers.personal-ocaml-playground.tls.certresolver: letsencrypt
+      traefik.http.services.personal-ocaml-playground.loadbalancer.server.port: "8080"
+
+networks:
+  ingress:
+    external: true
+    name: traefik-net

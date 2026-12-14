@@ -1,17 +1,15 @@
-+++
-author = "Andrea Simone Costa"
-title = "Do Vue 3 refs admit a monad instance?"
-date = "2020-07-30"
-description = "After an initial overview about the possibility of Vue 3 refs admitting a monad instance, I present useSwitchMap: a rxjs-like switchMap for refs."
-categories = ["javascript", "vue"]
-tags = [
-    "refs",
-    "compositions",
-    "monads",
-]
-featuredImage = "/images/vue-refs-monad/1.png"
-images = ["/images/vue-refs-monad/1.png"]
-+++
+---
+author: "Andrea Simone Costa"
+title: "Do Vue 3 refs admit a monad instance?"
+date: "2020-07-30"
+description: "After an initial overview about the possibility of Vue 3 refs admitting a monad instance, I present useSwitchMap: a rxjs-like switchMap for refs."
+categories: ["javascript", "vue"]
+tags: ["refs", "compositions", "monads"]
+featuredImage: "/images/vue-refs-monad/1.png"
+images: ["/images/vue-refs-monad/1.png"]
+lang: "en"
+slug: "do-vue-3-refs-admit-a-monad-instance"
+---
 
 # tl;dr
 

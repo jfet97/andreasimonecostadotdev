@@ -1,13 +1,15 @@
-+++
-author = "Andrea Simone Costa"
-title = "Cloning JavaScript objects with graph theory"
-date = "2021-04-30"
-description = "Let's learn something about graph theory to properly clone JavaScript objects, both with and without circular references."
-categories = ["javascript"]
-tags = ["objects", "graphs", "graph theory"]
-featuredImage = "/images/graphs/beee.jpg"
-images = ["/images/graphs/beee.jpg"]
-+++
+---
+author: "Andrea Simone Costa"
+title: "Cloning JavaScript objects with graph theory"
+date: "2021-04-30"
+description: "Let's learn something about graph theory to properly clone JavaScript objects, both with and without circular references."
+categories: ["javascript"]
+tags: ["objects", "graphs", "graph theory"]
+featuredImage: "/images/graphs/beee.jpg"
+images: ["/images/graphs/beee.jpg"]
+lang: "en"
+slug: "cloning-javascript-objects-with-graph-theory"
+---
 
 ## Introduction
 
@@ -22,14 +24,14 @@ In this episode we'll learn a bit of graph theory to then use this knowledge to 
 
 A graph is a mathematical structure made up by **vertices**, also called **nodes**, which are connected by **edges**. Here is an example:
 
-{{< svg "/images/graphs/undir.svg" >}}
+![An undirected graph with two connected vertices](/images/graphs/undir.svg)
 
 Graphs allow us to represent complex relationships between data. For example the nodes could stand for the cities of a country and the edges for the roads that connect them.
 
 There are two main kinds of graphs: **undirected** graphs and **directed** graphs. The former, like the graph in the picture above, have edges without an orientation: edges are two-way streets.\
 Conversely, directed ones are graphs where the edges have a direction associated with them:
 
-{{< svg "/images/graphs/dir.svg" >}}
+![A directed graph with an arrow from vertex 1 to vertex 2](/images/graphs/dir.svg)
 
 &nbsp;
 
@@ -57,7 +59,7 @@ const qux = {
 
 We can represent them as four lonely nodes:
 
-{{< svg "/images/graphs/4_alone.svg" >}}
+![Four vertices for the objects foo, bar, baz and qux](/images/graphs/4_alone.svg)
 
 But after having set up the following links between them:
 
@@ -73,7 +75,7 @@ qux.bar = bar;
 
 the graph starts to get some edges as well:
 
-{{< svg "/images/graphs/4_not_alone.svg" >}}
+![An object graph with a circular reference](/images/graphs/4_not_alone.svg)
 
 In a graph like this there is a __directed edge__ from one node to another iff the source node is an object containing a _first-level reference_ to the object represented by the destination node. That is because we can immediately reach the latter from the former.\
 In our example there is an edge from `foo` to `bar` because `foo` contains a direct reference to `bar`. On the contrary there is no reference that allows us to go from `bar` to `foo`, so there isn't a reversed arrow.

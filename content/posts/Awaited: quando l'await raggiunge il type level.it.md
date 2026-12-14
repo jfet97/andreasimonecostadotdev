@@ -1,22 +1,20 @@
-+++
-author = "Andrea Simone Costa"
-title = "Awaited: quando l'await raggiunge il type level"
-date = "2022-04-28"
-description = "Diamo un'occhiata all'implementazione della type function Awaited disponibile da TS 4.5"
-categories = ["typescript"]
-series = ["TypeScript"]
-tags = [
-    "types",
-    "await",
-    "promises",
-]
-featuredImage = "/images/awaited/copertina.png"
-images = ["/images/awaited/copertina.png"]
-+++
+---
+author: "Andrea Simone Costa"
+title: "Awaited: quando l'await raggiunge il type level"
+date: "2022-04-28"
+description: "Diamo un'occhiata all'implementazione della type function Awaited disponibile da TS 4.5"
+categories: ["typescript"]
+series: ["TypeScript"]
+tags: ["types", "await", "promises"]
+featuredImage: "/images/awaited/copertina.png"
+images: ["/images/awaited/copertina.png"]
+lang: "it"
+slug: "awaited-quando-lawait-raggiunge-il-type-level"
+---
 
 __Series__: [TypeScript](/it/series/typescript/)
 
-# Awaited<T>
+# `Awaited<T>`
 
 ## Introduzione
 

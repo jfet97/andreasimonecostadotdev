@@ -1,10 +1,12 @@
-+++
-title = "About Me"
-description = "whoami"
-aliases = ["about-me", "myself"]
-author = "Andrea Simone Costa"
-images = ["images/avatar.jpg"]
-+++
+---
+title: "About Me"
+description: "whoami"
+aliases: ["about-me", "myself"]
+author: "Andrea Simone Costa"
+images: ["images/avatar.jpg"]
+lang: "it"
+slug: "about-me"
+---
 
 ```ts
 const myself = {

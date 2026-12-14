@@ -1,0 +1,16 @@
+---
+title: "OCaml snippet preview"
+description: "An editable code example that runs inside the browser."
+date: "2026-12-14"
+lang: en
+slug: ocaml-snippet-preview
+draft: true
+---
+
+import OcamlExample from '../../src/components/OcamlExample.astro';
+
+## Mapping over an option
+
+`Option.map` applies a function only when the option contains a value. Run the snippet, then replace `Some 21` with `None` and run it again.
+
+<OcamlExample source={'let twice n = n * 2\n\nlet () =\n  match Option.map twice (Some 21) with\n  | Some n -> Printf.printf "%d\\n" n\n  | None -> print_endline "No value"'} />

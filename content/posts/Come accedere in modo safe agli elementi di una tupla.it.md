@@ -1,18 +1,16 @@
-+++
-author = "Andrea Simone Costa"
-title = "Come accedere in modo safe agli elementi di una tupla"
-date = "2022-04-20"
-description = "Come accedere in modo safe agli elementi di una tupla"
-categories = ["typescript"]
-series = ["TypeScript"]
-tags = [
-    "types",
-    "tuple",
-    "generics",
-]
-featuredImage = "/images/safe_tuple/safe_tuple.png"
-images = ["/images/safe_tuple/safe_tuple.png"]
-+++
+---
+author: "Andrea Simone Costa"
+title: "Come accedere in modo safe agli elementi di una tupla"
+date: "2022-04-20"
+description: "Come accedere in modo safe agli elementi di una tupla"
+categories: ["typescript"]
+series: ["TypeScript"]
+tags: ["types", "tuple", "generics"]
+featuredImage: "/images/safe_tuple/safe_tuple.png"
+images: ["/images/safe_tuple/safe_tuple.png"]
+lang: "it"
+slug: "come-accedere-in-modo-safe-agli-elementi-di-una-tupla"
+---
 
 __Series__: [TypeScript](/it/series/typescript/)
 

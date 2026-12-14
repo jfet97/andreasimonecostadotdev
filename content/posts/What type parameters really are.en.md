@@ -1,17 +1,18 @@
-+++
-author = "Andrea Simone Costa"
-title = "What type parameters really are"
-date = "2024-07-09"
-description = "Let's try to clarify, once and for all, the true essence of type parameters."
-categories = ["typescript"]
-series = ["TypeScript"]
-published = true
-tags = [
-    "type parameters",
-]
-featuredImage = "/images/usare_generici/generics_g_en.png"
-images = ["/images/usare_generici/generics_g_en.png"]
-+++
+---
+author: "Andrea Simone Costa"
+title: "What type parameters really are"
+date: "2024-07-09"
+description: "Let's try to clarify, once and for all, the true essence of type parameters."
+categories: ["typescript"]
+series: ["TypeScript"]
+published: true
+tags: ["type parameters"]
+featuredImage: "/images/usare_generici/generics_g_en.png"
+images: ["/images/usare_generici/generics_g_en.png"]
+lang: "en"
+slug: "what-type-parameters-really-are"
+translation: "type-parameters"
+---
 
 ## Introduction
 

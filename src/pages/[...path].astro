@@ -1,0 +1,55 @@
+---
+import type { GetStaticPaths } from 'astro';
+import { render } from 'astro:content';
+import Archive from '../components/Archive.astro';
+import Article from '../components/Article.astro';
+import Home from '../components/Home.astro';
+import PostList from '../components/PostList.astro';
+import SiteLayout from '../layouts/SiteLayout.astro';
+import { sitePages, termPath, type Page } from '../lib/content';
+import { copy, localPath } from '../lib/site';
+
+export const getStaticPaths = (async () => [...await sitePages(import.meta.env.DEV)].map(([path, page]) => ({
+  params: { path: path === '/' ? undefined : decodeURIComponent(path.slice(1, -1)) },
+  props: { page },
+}))) satisfies GetStaticPaths;
+
+interface Props { page: Page }
+const { page } = Astro.props;
+const { lang, alternate } = page;
+const labels = copy[lang];
+const info = page.kind === 'info' ? await render(page.entry) : undefined;
+const InfoContent = info?.Content;
+---
+{page.kind === 'home' && <SiteLayout {lang} {alternate}><Home {lang} posts={page.posts} /></SiteLayout>}
+{page.kind === 'archive' && <SiteLayout {lang} {alternate} title={labels.writing} section="writing"><Archive {lang} posts={page.posts} /></SiteLayout>}
+{page.kind === 'article' && <Article post={page.post} related={page.related} {alternate} />}
+{page.kind === 'terms' && (
+  <SiteLayout {lang} {alternate} title={labels[page.taxonomy]} section="writing">
+    <header class="index-heading">
+      <a class="back-link" href={localPath(lang, '/posts/')}>← {labels.back}</a>
+      <h1>{labels[page.taxonomy]}<span>.</span></h1>
+    </header>
+    <ul class="term-list" role="list">
+      {page.terms.map((term) => <li><a href={termPath(lang, page.taxonomy, term.slug)}>{term.label} <span class="meta">{term.posts.length}</span></a></li>)}
+    </ul>
+  </SiteLayout>
+)}
+{page.kind === 'term' && (
+  <SiteLayout {lang} {alternate} title={page.term.label} section="writing">
+    <header class="index-heading">
+      <a class="back-link" href={localPath(lang, `/${page.taxonomy}/`)}>← {labels[page.taxonomy]}</a>
+      <h1>{page.term.label}<span>.</span></h1>
+    </header>
+    <PostList {lang} posts={page.term.posts} />
+  </SiteLayout>
+)}
+{page.kind === 'info' && InfoContent && (
+  <SiteLayout {lang} {alternate} title={page.entry.data.title} description={page.entry.data.description} section={page.entry.data.slug === 'courses' ? 'courses' : 'about'}>
+    <header class="index-heading"><h1>{page.entry.data.title}<span>.</span></h1></header>
+    <div class="prose info-content">
+      <InfoContent />
+      {lang === 'en' && page.entry.data.slug === 'courses' && !page.entry.body?.trim() && <a href="/it/courses/" hreflang="it">{labels.noCourses}</a>}
+    </div>
+  </SiteLayout>
+)}

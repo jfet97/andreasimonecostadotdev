@@ -1,0 +1,10 @@
+*
+!dist/
+!dist/**
+!deploy/
+!deploy/site.nginx.conf
+!playground/
+!playground/server/
+!playground/server/nginx.conf.template
+!playground/app/
+!playground/app/**

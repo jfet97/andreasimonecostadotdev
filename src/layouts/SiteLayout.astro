@@ -1,0 +1,108 @@
+---
+import '@fontsource-variable/fraunces/wght.css';
+import '@fontsource-variable/inter';
+import '../styles/site.css';
+import { author, copy, languageName, localPath, opposite, type Language } from '../lib/site';
+
+interface Props {
+  lang: Language;
+  title?: string;
+  description?: string;
+  alternate?: string;
+  section?: 'writing' | 'courses' | 'about';
+  image?: string;
+  draft?: boolean;
+}
+
+const { lang, title, description = copy[lang].introduction, alternate, section, image, draft } = Astro.props;
+const labels = copy[lang];
+const other = opposite(lang);
+const canonical = new URL(Astro.url.pathname, Astro.site);
+const socialImage = new URL(image ?? '/images/avatar.jpg', Astro.site);
+const feed = localPath(lang, '/index.xml');
+const nav = [
+  ['writing', localPath(lang, '/posts/')],
+  ['courses', localPath(lang, '/courses/')],
+  ['about', localPath(lang, '/about-me/')],
+] as const;
+---
+<!doctype html>
+<html lang={lang}>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="description" content={description} />
+    {draft && <meta name="robots" content="noindex, nofollow" />}
+    <title>{title ? `${title} | ${author}` : author}</title>
+    <link rel="icon" href="/images/favicon.png" type="image/png" />
+    <link rel="canonical" href={canonical} />
+    <link rel="alternate" type="application/rss+xml" title={labels.rss} href={feed} />
+    {alternate && <link rel="alternate" hreflang={lang} href={canonical} />}
+    {alternate && <link rel="alternate" hreflang={other} href={new URL(alternate, Astro.site)} />}
+    <meta property="og:title" content={title ?? author} />
+    <meta property="og:description" content={description} />
+    <meta property="og:url" content={canonical} />
+    <meta property="og:image" content={socialImage} />
+    <script is:inline>
+      try {
+        const theme = localStorage.getItem('editorial-theme');
+        if (theme === 'light' || theme === 'dark') document.documentElement.dataset.theme = theme;
+      } catch {}
+    </script>
+  </head>
+  <body>
+    <a class="skip-link" href="#main">{labels.skip}</a>
+    <header class="site-header shell">
+      <a class="wordmark" href={localPath(lang)} aria-label={author}>asc<span>.</span></a>
+      <nav class="site-nav" aria-label={lang === 'en' ? 'Main navigation' : 'Navigazione principale'}>
+        {nav.map(([key, href]) => (
+          <a href={href} aria-current={section === key ? (Astro.url.pathname === href ? 'page' : 'true') : undefined}>{labels[key]}</a>
+        ))}
+      </nav>
+      <div class="site-controls">
+        <a class="language-link" href={alternate ?? localPath(other, '/posts/')} hreflang={other} lang={other} aria-label={languageName[other]}>{other.toUpperCase()}</a>
+        <label class="theme-control" for="site-theme" hidden>
+          <span aria-hidden="true">◐</span>
+          <span class="visually-hidden">{labels.theme}</span>
+          <select id="site-theme">
+            <option value="system">{labels.system}</option>
+            <option value="light">{labels.light}</option>
+            <option value="dark">{labels.dark}</option>
+          </select>
+        </label>
+      </div>
+    </header>
+    <main id="main" class="shell"><slot /></main>
+    <footer class="site-footer shell">
+      <div class="footer-identity">
+        <a href={localPath(lang)}>{author}</a>
+        <small>P.IVA IT01412620450</small>
+      </div>
+      <nav aria-label={lang === 'en' ? 'External links' : 'Link esterni'}>
+        <a href="https://github.com/jfet97">GitHub</a>
+        <a href="https://www.linkedin.com/in/andrea-simone-costa/">LinkedIn</a>
+        <a rel="me" href="https://fosstodon.org/@andreasimonecosta">Mastodon</a>
+        <a class="visually-hidden" rel="me" href="https://mastodon.social/@andreasimonecosta" tabindex="-1">Mastodon.social</a>
+        <a href={feed}>RSS</a>
+      </nav>
+    </footer>
+    <script>
+      const selector = document.querySelector<HTMLSelectElement>('#site-theme');
+      if (selector) {
+        const root = document.documentElement;
+        selector.value = root.dataset.theme ?? 'system';
+        selector.closest('label')?.removeAttribute('hidden');
+        selector.addEventListener('change', () => {
+          const preference = selector.value;
+          if (preference === 'system') delete root.dataset.theme;
+          else root.dataset.theme = preference;
+          try { localStorage.setItem('editorial-theme', preference); } catch {}
+          window.dispatchEvent(new Event('site-theme-change'));
+        });
+        matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
+          if (!root.dataset.theme) window.dispatchEvent(new Event('site-theme-change'));
+        });
+      }
+    </script>
+  </body>
+</html>

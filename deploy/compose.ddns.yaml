@@ -1,0 +1,31 @@
+services:
+  website-ddns:
+    image: ghcr.io/favonia/cloudflare-ddns:1.18.0@sha256:06c1f8ef9d47264afe080a3c18c2de554d8ee51107b40a732ab3e09b85f0d411
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 32
+    mem_limit: 64m
+    cpus: 0.25
+    logging:
+      driver: local
+      options:
+        max-size: "2m"
+        max-file: "3"
+    environment:
+      GODEBUG: http2client=0
+      IP4_DOMAINS: andreasimonecosta.dev
+      IP4_PROVIDER: cloudflare.trace
+      IP6_PROVIDER: none
+      PROXIED: "false"
+      UPDATE_CRON: "@every 5m"
+      UPDATE_ON_START: "true"
+      CLOUDFLARE_API_TOKEN_FILE: /run/secrets/cloudflare_api_token
+    secrets:
+      - cloudflare_api_token
+
+secrets:
+  cloudflare_api_token:
+    file: ${SITE_DDNS_TOKEN_FILE:?Set SITE_DDNS_TOKEN_FILE to the blog-only DNS token file}

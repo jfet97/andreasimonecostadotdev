@@ -1,0 +1,21 @@
+---
+import { isPublished, postPath, readMinutes, type Post } from '../lib/content';
+import { copy, formatDate, type Language } from '../lib/site';
+
+interface Props { posts: Post[]; lang: Language }
+const { posts, lang } = Astro.props;
+const labels = copy[lang];
+---
+<ul class="post-list" role="list">
+  {posts.map((post) => (
+    <li class="post-row">
+      <div class="post-date meta"><time datetime={post.data.date.toISOString()}>{formatDate(post.data.date, lang)}</time></div>
+      <div class="post-row-content">
+        <a class="post-title" href={postPath(post)}>{post.data.title}</a>
+        {post.data.description && <p>{post.data.description}</p>}
+        <p class="meta post-details">{isPublished(post) ? `${readMinutes(post)} ${labels.readingTime}` : labels.draft}</p>
+      </div>
+      <span class="row-arrow" aria-hidden="true">→</span>
+    </li>
+  ))}
+</ul>

@@ -1,0 +1,10 @@
+---
+import SiteLayout from '../layouts/SiteLayout.astro';
+import { copy } from '../lib/site';
+---
+<SiteLayout lang="en" title={copy.en.missing}>
+  <header class="index-heading">
+    <h1>{copy.en.missing}<span>.</span></h1>
+    <a class="action-link" href="/">{copy.en.home}</a>
+  </header>
+</SiteLayout>

@@ -1,18 +1,16 @@
-+++
-author = "Andrea Simone Costa"
-title = "Come invertire una type map"
-date = "2022-06-02"
-description = "Vediamo come ottenere la chiave corrispondente ad un tipo presente in una type map"
-categories = ["typescript"]
-series = ["TypeScript"]
-tags = [
-    "type map",
-    "keyof",
-    "mapped types",
-]
-featuredImage = "/images/invertire_typemap/copertina.png"
-images = ["/images/invertire_typemap/copertina.png"]
-+++
+---
+author: "Andrea Simone Costa"
+title: "Come invertire una type map"
+date: "2022-06-02"
+description: "Vediamo come ottenere la chiave corrispondente ad un tipo presente in una type map"
+categories: ["typescript"]
+series: ["TypeScript"]
+tags: ["type map", "keyof", "mapped types"]
+featuredImage: "/images/invertire_typemap/copertina.png"
+images: ["/images/invertire_typemap/copertina.png"]
+lang: "it"
+slug: "come-invertire-una-type-map"
+---
 
 __Series__: [TypeScript](/it/series/typescript/)
 

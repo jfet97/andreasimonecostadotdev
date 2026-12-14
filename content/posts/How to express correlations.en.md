@@ -1,17 +1,18 @@
-+++
-author = "Andrea Simone Costa"
-title = "How to express correlations"
-date = "2024-01-15"
-description = "Expressing correlations has never been so difficult"
-categories = ["typescript"]
-series = ["TypeScript"]
-published = true
-tags = [
-    "correlations",
-]
-featuredImage = "/images/esprimere_correlazioni/copertina.png"
-images = ["/images/esprimere_correlazioni/copertina.png"]
-+++
+---
+author: "Andrea Simone Costa"
+title: "How to express correlations"
+date: "2024-01-15"
+description: "Expressing correlations has never been so difficult"
+categories: ["typescript"]
+series: ["TypeScript"]
+published: true
+tags: ["correlations"]
+featuredImage: "/images/esprimere_correlazioni/copertina.png"
+images: ["/images/esprimere_correlazioni/copertina.png"]
+lang: "en"
+slug: "how-to-express-correlations"
+translation: "correlations"
+---
 
 ## Introduction
 
