@@ -1,18 +1,16 @@
-+++
-author = "Andrea Simone Costa"
-title = "Come estrarre un elemento da una tagged union"
-date = "2022-12-19"
-description = "Come estrarre un elemento da una tagged union"
-categories = ["typescript"]
-series = ["TypeScript"]
-tags = [
-    "union",
-    "extract",
-    "conditional type"
-]
-featuredImage = "/images/estrarre_da_unione/carbon.png"
-images = ["/images/estrarre_da_unione/carbon.png"]
-+++
+---
+author: "Andrea Simone Costa"
+title: "Come estrarre un elemento da una tagged union"
+date: "2022-12-19"
+description: "Come estrarre un elemento da una tagged union"
+categories: ["typescript"]
+series: ["TypeScript"]
+tags: ["union", "extract", "conditional type"]
+featuredImage: "/images/estrarre_da_unione/carbon.png"
+images: ["/images/estrarre_da_unione/carbon.png"]
+lang: "it"
+slug: "come-estrarre-un-elemento-da-una-tagged-union"
+---
 
 &nbsp;
 

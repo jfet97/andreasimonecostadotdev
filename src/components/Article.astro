@@ -1,0 +1,133 @@
+---
+import { render } from 'astro:content';
+import SiteLayout from '../layouts/SiteLayout.astro';
+import PostList from './PostList.astro';
+import ResponsiveImage from './ResponsiveImage.astro';
+import { isPublished, readMinutes, termPath, termSlug, type Post } from '../lib/content';
+import { copy, formatDate, languageName, localPath, opposite } from '../lib/site';
+
+interface Props { post: Post; related: Post[]; alternate?: string }
+const { post, related, alternate } = Astro.props;
+const { data } = post;
+const { lang } = data;
+const labels = copy[lang];
+const { Content, headings } = await render(post);
+const sections = headings.filter(({ depth }) => depth <= 3);
+const firstDepth = Math.min(...sections.map(({ depth }) => depth));
+const draft = !isPublished(post);
+const other = opposite(lang);
+const series = data.series[0];
+const relatedId = series ? `${lang === 'it' ? 'vedi-anche-in' : 'see-also-in'}-${termSlug(series)}` : 'related-title';
+const search = new URL('https://github.com/jfet97/blog-comments/issues');
+search.searchParams.set('q', `is:issue ${Astro.url.pathname.replace(/^\//, '').replace(/\/$/, '')}`);
+---
+<SiteLayout lang={lang} title={data.title} description={data.description} alternate={alternate} section="writing" image={data.featuredImage} draft={draft}>
+  <div class="article-page">
+    <header class="article-heading">
+      <div class="article-links">
+        <a href={localPath(lang, '/posts/')}><span aria-hidden="true">←</span> {labels.back}</a>
+        {alternate && <a href={alternate} lang={other} hreflang={other}>{languageName[other]} <span aria-hidden="true">↗</span></a>}
+      </div>
+      <h1>{data.title}</h1>
+      {data.description && <p class="article-deck">{data.description}</p>}
+      <div class="article-byline meta">
+        <span>{data.author}</span>
+        <time datetime={data.date.toISOString()}>{formatDate(data.date, lang)}</time>
+        <span>{draft ? labels.draft : `${readMinutes(post)} ${labels.readingTime}`}</span>
+      </div>
+      {data.featuredImage && <div class="article-cover"><ResponsiveImage src={data.featuredImage} alt="" widths={[420, 640, 860, 1100, 1440]} sizes="(max-width: 38rem) calc(100vw - 2rem), (max-width: 80rem) 85vw, 68rem" priority /></div>}
+    </header>
+    <div class="reading-grid">
+      {sections.length > 1 && (
+        <aside class="contents">
+          <nav aria-label={labels.contents}>
+            <details open>
+              <summary>{labels.contents}</summary>
+              <ul role="list">
+                {sections.map(({ text, slug, depth }) => <li class:list={[{ 'contents-subsection': depth > firstDepth }]}><a href={`#${encodeURIComponent(slug)}`}>{text}</a></li>)}
+              </ul>
+            </details>
+          </nav>
+        </aside>
+      )}
+      <article class="prose reading-body" data-article>
+        <Content />
+        {data.tags.length > 0 && (
+          <ul class="tag-list" role="list" aria-label={labels.tags}>
+            {data.tags.map((tag) => <li><a href={termPath(lang, 'tags', termSlug(tag))}>{tag}</a></li>)}
+          </ul>
+        )}
+        {!draft && (
+          <section class="article-discussion" aria-labelledby="discussion-title">
+            <h2 id="discussion-title">{labels.discussion}</h2>
+            <button type="button" class="quiet-button" data-load-comments hidden>{labels.showComments}</button>
+            <div data-comments></div>
+            <a href={search}>{labels.onGitHub}</a>
+          </section>
+        )}
+      </article>
+    </div>
+    {related.length > 0 && (
+      <section class="related-section" aria-labelledby={relatedId}>
+        <h2 id={relatedId}>{labels.sameSeries}</h2>
+        <PostList posts={related.slice(0, 3)} lang={lang} />
+      </section>
+    )}
+  </div>
+</SiteLayout>
+<script>
+  const italian = document.documentElement.lang === 'it';
+  const contents = document.querySelector<HTMLDetailsElement>('.contents details');
+  if (contents && matchMedia('(max-width: 53rem)').matches) contents.open = false;
+  if (navigator.clipboard) {
+    for (const pre of document.querySelectorAll<HTMLPreElement>('[data-article] pre')) {
+      if (pre.closest('[data-ocaml-playground]')) continue;
+      const wrapper = document.createElement('div');
+      wrapper.className = 'code-block';
+      const button = document.createElement('button');
+      button.className = 'code-copy';
+      button.type = 'button';
+      button.textContent = italian ? 'Copia codice' : 'Copy code';
+      pre.before(wrapper);
+      wrapper.append(pre, button);
+      button.addEventListener('click', async () => {
+        try {
+          await navigator.clipboard.writeText(pre.textContent ?? '');
+          button.textContent = italian ? 'Copiato' : 'Copied';
+        } catch {
+          button.textContent = italian ? 'Copia non riuscita' : 'Copy failed';
+        }
+        window.setTimeout(() => { button.textContent = italian ? 'Copia codice' : 'Copy code'; }, 1800);
+      });
+    }
+  }
+
+  const commentsButton = document.querySelector<HTMLButtonElement>('[data-load-comments]');
+  const comments = document.querySelector<HTMLElement>('[data-comments]');
+  if (commentsButton && comments) {
+    const theme = () => getComputedStyle(document.documentElement).colorScheme === 'dark'
+      || (!document.documentElement.dataset.theme && matchMedia('(prefers-color-scheme: dark)').matches)
+      ? 'github-dark' : 'github-light';
+    commentsButton.hidden = false;
+    commentsButton.addEventListener('click', () => {
+      commentsButton.disabled = true;
+      const script = document.createElement('script');
+      script.src = 'https://utteranc.es/client.js';
+      script.setAttribute('repo', 'jfet97/blog-comments');
+      script.setAttribute('issue-term', 'pathname');
+      script.setAttribute('label', 'Comment');
+      script.setAttribute('theme', theme());
+      script.crossOrigin = 'anonymous';
+      script.async = true;
+      script.addEventListener('load', () => { commentsButton.hidden = true; });
+      script.addEventListener('error', () => {
+        commentsButton.disabled = false;
+        script.remove();
+      });
+      comments.append(script);
+    });
+    window.addEventListener('site-theme-change', () => {
+      comments.querySelector('iframe')?.contentWindow?.postMessage({ type: 'set-theme', theme: theme() }, 'https://utteranc.es');
+    });
+  }
+</script>

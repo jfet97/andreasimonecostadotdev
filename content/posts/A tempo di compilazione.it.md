@@ -1,17 +1,16 @@
-+++
-author = "Andrea Simone Costa"
-title = "A tempo di compilazione"
-date = "2022-08-21"
-description = "Ciò che succede quando un programma scritto in TypeScript viene compilato risulta ancora un mistero per molti; proviamo quindi a fare chiarezza."
-categories = ["typescript"]
-series = ["TypeScript"]
-tags = [
-    "typescript",
-    "compiler",
-]
-featuredImage = "/images/a_tempo_di_compilazione/compilling.png"
-images = ["/images/a_tempo_di_compilazione/compilling.png"]
-+++
+---
+author: "Andrea Simone Costa"
+title: "A tempo di compilazione"
+date: "2022-08-21"
+description: "Ciò che succede quando un programma scritto in TypeScript viene compilato risulta ancora un mistero per molti; proviamo quindi a fare chiarezza."
+categories: ["typescript"]
+series: ["TypeScript"]
+tags: ["typescript", "compiler"]
+featuredImage: "/images/a_tempo_di_compilazione/compilling.png"
+images: ["/images/a_tempo_di_compilazione/compilling.png"]
+lang: "it"
+slug: "a-tempo-di-compilazione"
+---
 
 __Series__: [TypeScript](/it/series/typescript/)
 

@@ -1,18 +1,17 @@
-+++
-author = "Andrea Simone Costa"
-title = "What the heck are reverse mapped types?"
-date = "2024-08-02"
-description = "Let's try to understand what the TypeScript guys mean when they talk about reverse mapped types."
-categories = ["typescript"]
-series = ["TypeScript"]
-published = true
-tags = [
-    "mapped type",
-    "reverse"
-]
-featuredImage = "/images/reverse_mapped/copertina.jpeg"
-images = ["/images/reverse_mapped/copertina.jpeg"]
-+++
+---
+author: "Andrea Simone Costa"
+title: "What the heck are reverse mapped types?"
+date: "2024-08-02"
+description: "Let's try to understand what the TypeScript guys mean when they talk about reverse mapped types."
+categories: ["typescript"]
+series: ["TypeScript"]
+published: true
+tags: ["mapped type", "reverse"]
+featuredImage: "/images/reverse_mapped/copertina.jpeg"
+images: ["/images/reverse_mapped/copertina.jpeg"]
+lang: "en"
+slug: "what-the-heck-are-reverse-mapped-types"
+---
 
 ## Introduction
 

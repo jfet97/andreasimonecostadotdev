@@ -1,17 +1,17 @@
-+++
-author = "Andrea Simone Costa"
-title = "Quando (non) usare i generici"
-date = "2023-06-05"
-description = "Alcune linee guida per capire quando è il caso di usare i generici"
-categories = ["typescript"]
-series = ["TypeScript"]
-published = true
-tags = [
-    "generics",
-]
-featuredImage = "/images/usare_generici/copertina.png"
-images = ["/images/usare_generici/copertina.png"]
-+++
+---
+author: "Andrea Simone Costa"
+title: "Quando (non) usare i generici"
+date: "2023-06-05"
+description: "Alcune linee guida per capire quando è il caso di usare i generici"
+categories: ["typescript"]
+series: ["TypeScript"]
+published: true
+tags: ["generics"]
+featuredImage: "/images/usare_generici/copertina.png"
+images: ["/images/usare_generici/copertina.png"]
+lang: "it"
+slug: "quando-non-usare-i-generici"
+---
 
 __Series__: [TypeScript](/it/series/typescript/)
 

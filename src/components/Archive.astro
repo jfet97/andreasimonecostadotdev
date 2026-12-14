@@ -1,0 +1,29 @@
+---
+import PostList from './PostList.astro';
+import SeriesList from './SeriesList.astro';
+import { isPublished, type Post } from '../lib/content';
+import { copy, localPath, type Language } from '../lib/site';
+
+interface Props { lang: Language; posts: Post[] }
+const { lang, posts } = Astro.props;
+const labels = copy[lang];
+const years = Map.groupBy(posts, (post) => post.data.date.getUTCFullYear());
+---
+<header class="index-heading">
+  <h1>{labels.writing}<span>.</span></h1>
+  <p>{labels.archiveDescription}</p>
+  <nav class="index-links" aria-label={labels.browse}>
+    <a href={localPath(lang, '/series/')}>{labels.series} <span aria-hidden="true">↗</span></a>
+    <a href={localPath(lang, '/categories/')}>{labels.categories} <span aria-hidden="true">↗</span></a>
+    <a href={localPath(lang, '/tags/')}>{labels.tags} <span aria-hidden="true">↗</span></a>
+  </nav>
+</header>
+<div class="archive-years">
+  {[...years].map(([year, entries]) => (
+    <section class="year-group" aria-labelledby={`year-${year}`}>
+      <h2 id={`year-${year}`}>{year}</h2>
+      <PostList posts={entries} lang={lang} />
+    </section>
+  ))}
+</div>
+<SeriesList posts={posts.filter(isPublished)} lang={lang} />

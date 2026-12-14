@@ -1,17 +1,18 @@
-+++
-author = "Andrea Simone Costa"
-title = "Cosa sono i generici, per davvero"
-date = "2024-07-08"
-description = "Cerchiamo di fare chiarezza, una volta per tutte, sulla vera essenza dei generici."
-categories = ["typescript"]
-series = ["TypeScript"]
-published = true
-tags = [
-    "generics",
-]
-featuredImage = "/images/usare_generici/copertina_g.png"
-images = ["/images/usare_generici/copertina_g.png"]
-+++
+---
+author: "Andrea Simone Costa"
+title: "Cosa sono i generici, per davvero"
+date: "2024-07-08"
+description: "Cerchiamo di fare chiarezza, una volta per tutte, sulla vera essenza dei generici."
+categories: ["typescript"]
+series: ["TypeScript"]
+published: true
+tags: ["generics"]
+featuredImage: "/images/usare_generici/copertina_g.png"
+images: ["/images/usare_generici/copertina_g.png"]
+lang: "it"
+slug: "cosa-sono-i-generici"
+translation: "type-parameters"
+---
 
 __Series__: [TypeScript](/it/series/typescript/)
 
