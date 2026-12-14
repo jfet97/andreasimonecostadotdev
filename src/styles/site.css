@@ -147,8 +147,8 @@ img { max-width: 100%; height: auto; }
   margin-bottom: 1.25rem;
 }
 .section-heading h2, .series-section h2, .related-section h2 { font-size: clamp(1.85rem, 4vw, 2.6rem); letter-spacing: -.055em; }
-.section-heading a, .article-links a, .index-links a, .back-link { font-size: .85rem; font-weight: 620; text-decoration: none; }
-.section-heading a:hover, .article-links a:hover, .index-links a:hover, .back-link:hover { text-decoration: underline; }
+.section-heading a, .article-links a, .index-links a, .back-link, .feed-link { font-size: .85rem; font-weight: 620; text-decoration: none; }
+.section-heading a:hover, .article-links a:hover, .index-links a:hover, .back-link:hover, .feed-link:hover { text-decoration: underline; }
 .featured {
   overflow: hidden;
   background: var(--accent-paper);
@@ -205,6 +205,7 @@ img { max-width: 100%; height: auto; }
 .index-heading h1 { font-size: clamp(3.1rem, 7.8vw, 6rem); letter-spacing: -.065em; overflow-wrap: anywhere; }
 .index-heading p { max-width: 56ch; font-size: 1.1rem; color: var(--muted); }
 .index-heading .back-link { display: inline-block; margin-bottom: .8rem; }
+.index-heading .feed-link { display: inline-block; margin-top: .8rem; }
 .index-heading .action-link { margin-top: 1.5rem; }
 .index-links { display: flex; flex-wrap: wrap; gap: .5rem 1.2rem; }
 .year-group { display: grid; grid-template-columns: 7rem minmax(0, 1fr); gap: 1rem; border-top: 1px solid var(--rule); }

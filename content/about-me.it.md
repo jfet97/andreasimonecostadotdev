@@ -13,7 +13,7 @@ const myself = {
   first_name: "Andrea",
   middle_name: "Simone",
   surname: "Costa",
-  age: 27,
+  age: 29,
   country: "Italy",
   nickname: "jfet97",
   interests: ["functional programming", "computer science"],

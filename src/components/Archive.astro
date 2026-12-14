@@ -17,6 +17,7 @@ const years = Map.groupBy(posts, (post) => post.data.date.getUTCFullYear());
     <a href={localPath(lang, '/categories/')}>{labels.categories} <span aria-hidden="true">↗</span></a>
     <a href={localPath(lang, '/tags/')}>{labels.tags} <span aria-hidden="true">↗</span></a>
   </nav>
+  <a class="feed-link" href={localPath(lang, '/index.xml')}>{labels.subscribe}</a>
 </header>
 <div class="archive-years">
   {[...years].map(([year, entries]) => (
