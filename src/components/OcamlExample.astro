@@ -1,0 +1,40 @@
+---
+import { Code } from 'astro:components';
+import type { Language } from '../lib/site';
+
+interface Props { source: string; lang?: Language }
+const { source, lang = 'en' } = Astro.props;
+const runner = import.meta.env.PUBLIC_OCAML_PLAYGROUND_URL ?? (import.meta.env.DEV ? 'http://localhost:8787/' : '');
+if (runner && !import.meta.env.DEV) {
+  const url = new URL(runner);
+  if (url.protocol !== 'https:' || url.hostname === Astro.site?.hostname || url.username || url.password) {
+    throw new Error('PUBLIC_OCAML_PLAYGROUND_URL must be an HTTPS URL on a separate hostname.');
+  }
+}
+const button = lang === 'it' ? 'Esegui OCaml' : 'Run OCaml';
+---
+<figure class="ocaml-example" data-ocaml-playground data-runner={runner} data-lang={lang}>
+  <Code code={source.trim()} lang="ocaml" themes={{ light: 'github-light', dark: 'github-dark' }} defaultColor={false} />
+  {runner && <button class="quiet-button" type="button" data-ocaml-playground-open hidden>{button}</button>}
+</figure>
+<style>
+  .ocaml-example {
+    margin: 0 0 1.3em;
+    min-width: 0;
+  }
+  .ocaml-example :global(pre) { margin-bottom: .5rem; }
+  .ocaml-example :global(.ocaml-playground-frame) {
+    display: block;
+    width: 100%;
+    border: 1px solid var(--rule);
+    border-radius: .4rem;
+    background: var(--paper);
+  }
+</style>
+<script>
+  import { mountOcamlPlaygrounds } from '../../playground/embed/ocaml-playground-embed.js';
+  mountOcamlPlaygrounds();
+  for (const example of document.querySelectorAll('[data-ocaml-playground-state="ready"]')) {
+    example.querySelector<HTMLButtonElement>('[data-ocaml-playground-open]')?.removeAttribute('hidden');
+  }
+</script>

@@ -1,18 +1,16 @@
-+++
-author = "Andrea Simone Costa"
-title = "Lookup types generici: come vivere felici senza l'analisi del control flow"
-date = "2022-04-06"
-description = "Come risolvere la mancanza di analisi del control flow quando si deve generare un valore il cui tipo è un lookup type generico"
-categories = ["typescript"]
-series = ["TypeScript"]
-tags = [
-    "types",
-    "generics",
-    "control flow analysis",
-]
-featuredImage = "/images/lookup-generici/generic_lookup.png"
-images = ["/images/lookup-generici/generic_lookup.png"]
-+++
+---
+author: "Andrea Simone Costa"
+title: "Lookup types generici: come vivere felici senza l'analisi del control flow"
+date: "2022-04-06"
+description: "Come risolvere la mancanza di analisi del control flow quando si deve generare un valore il cui tipo è un lookup type generico"
+categories: ["typescript"]
+series: ["TypeScript"]
+tags: ["types", "generics", "control flow analysis"]
+featuredImage: "/images/lookup-generici/generic_lookup.png"
+images: ["/images/lookup-generici/generic_lookup.png"]
+lang: "it"
+slug: "lookup-types-generici-come-vivere-felici-senza-lanalisi-del-control-flow"
+---
 
 __Series__: [TypeScript](/it/series/typescript/)
 

@@ -1,0 +1,12 @@
+{
+  "name": "ocaml-playground-smoke",
+  "private": true,
+  "type": "module",
+  "description": "Headless-browser smoke test of the OCaml playground runner and its embedding",
+  "scripts": {
+    "smoke": "node smoke.mjs"
+  },
+  "devDependencies": {
+    "playwright-core": "1.65.1"
+  }
+}

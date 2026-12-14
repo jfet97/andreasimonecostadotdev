@@ -1,17 +1,16 @@
-+++
-author = "Andrea Simone Costa"
-title = "JavaScript Iterators and Generators: Asynchronous Iterators"
-date = "2019-09-08"
-description = "All you should need to know about JavaScript Asynchronous Iterators."
-categories = ["javascript"]
-series = ["JavaScript Iterators and Generators"]
-tags = [
-    "asynchronous",
-    "iterators",
-]
-featuredImage = "/images/jsitgen/3.png"
-images = ["/images/jsitgen/3.png"]
-+++
+---
+author: "Andrea Simone Costa"
+title: "JavaScript Iterators and Generators: Asynchronous Iterators"
+date: "2019-09-08"
+description: "All you should need to know about JavaScript Asynchronous Iterators."
+categories: ["javascript"]
+series: ["JavaScript Iterators and Generators"]
+tags: ["asynchronous", "iterators"]
+featuredImage: "/images/jsitgen/3.png"
+images: ["/images/jsitgen/3.png"]
+lang: "en"
+slug: "javascript-iterators-and-generators-asynchronous-iterators"
+---
 
 __Series__: [JavaScript Iterators and Generators](/series/javascript-iterators-and-generators/)
 

@@ -1,17 +1,16 @@
-+++
-author = "Andrea Simone Costa"
-title = "Come intersecare una union di oggetti mantenendo l'unione tra le chiavi"
-date = "2022-05-07"
-description = "Come intersecare una union di oggetti mantenendo l'unione tra le chiavi"
-categories = ["typescript"]
-series = ["TypeScript"]
-tags = [
-    "union",
-    "intersection",
-]
-featuredImage = "/images/merge_unions/copertina.png"
-images = ["/images/merge_unions/copertina.png"]
-+++
+---
+author: "Andrea Simone Costa"
+title: "Come intersecare una union di oggetti mantenendo l'unione tra le chiavi"
+date: "2022-05-07"
+description: "Come intersecare una union di oggetti mantenendo l'unione tra le chiavi"
+categories: ["typescript"]
+series: ["TypeScript"]
+tags: ["union", "intersection"]
+featuredImage: "/images/merge_unions/copertina.png"
+images: ["/images/merge_unions/copertina.png"]
+lang: "it"
+slug: "come-intersecare-una-union-di-oggetti-mantenendo-lunione-tra-le-chiavi"
+---
 
 __Series__: [TypeScript](/it/series/typescript/)
 

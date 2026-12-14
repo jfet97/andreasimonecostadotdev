@@ -1,16 +1,15 @@
-+++
-author = "Andrea Simone Costa"
-title = "The shortest way to conditionally insert properties into an object literal"
-date = "2019-03-27"
-description = "Conditionally adding properties into an object could be done in many ways. This article explain why and how the shortest known solution works!"
-categories = ["javascript"]
-tags = [
-    "objects",
-    "specification",
-]
-featuredImage = "/images/shortest/1.png"
-images = ["/images/shortest/1.png"]
-+++
+---
+author: "Andrea Simone Costa"
+title: "The shortest way to conditionally insert properties into an object literal"
+date: "2019-03-27"
+description: "Conditionally adding properties into an object could be done in many ways. This article explain why and how the shortest known solution works!"
+categories: ["javascript"]
+tags: ["objects", "specification"]
+featuredImage: "/images/shortest/1.png"
+images: ["/images/shortest/1.png"]
+lang: "en"
+slug: "the-shortest-way-to-conditionally-insert-properties-into-an-object-literal"
+---
 
 What am I ranting about?
 I'm talking about this:

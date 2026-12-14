@@ -1,0 +1,52 @@
+# nginx server for the runner origin; the same headers as app/_headers.
+#
+# Made for the official nginx images (nginxinc/nginx-unprivileged runs as a
+# non-root user on port 8080): mount this file as
+# /etc/nginx/templates/default.conf.template, and the image's entrypoint
+# writes /etc/nginx/conf.d/default.conf with ${PLAYGROUND_FRAME_ANCESTORS}
+# replaced. Set that variable to the space-separated origins that embed the
+# playground, e.g. "https://andreasimonecosta.dev". Serve playground/app/ with
+# its vendor/ocaml/ assets as the document root, read-only.
+
+map $uri $playground_csp {
+    default "";
+    "/index.html" "default-src 'none'; script-src 'self'; style-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors ${PLAYGROUND_FRAME_ANCESTORS}; sandbox allow-scripts allow-same-origin; require-trusted-types-for 'script'; trusted-types ocaml-playground";
+    # The toplevel compiles phrases to JavaScript and evaluates them, so
+    # 'unsafe-eval' is allowed here and nowhere else; no network access.
+    "/vendor/ocaml/worker.js" "default-src 'none'; script-src 'self' 'unsafe-eval'";
+}
+
+server {
+    listen 8080;
+    listen [::]:8080;
+    server_name _;
+    root /usr/share/nginx/html;
+    index index.html;
+    server_tokens off;
+    charset utf-8;
+    charset_types text/css application/javascript text/javascript text/plain;
+
+    # worker.js is about 5 MB and stdlib.cmis.js 0.3 MB; both compress well
+    gzip_static on;
+    gzip on;
+    gzip_comp_level 6;
+    gzip_types application/javascript text/javascript text/css text/plain;
+
+    # An empty value (any path but the two above) sends no CSP header.
+    add_header Content-Security-Policy $playground_csp always;
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header Referrer-Policy "no-referrer" always;
+    add_header Cross-Origin-Resource-Policy "same-origin" always;
+    add_header Cross-Origin-Opener-Policy "same-origin" always;
+    add_header Permissions-Policy "accelerometer=(), camera=(), display-capture=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), midi=(), payment=(), usb=(), serial=(), hid=(), bluetooth=(), publickey-credentials-get=()" always;
+    add_header Cache-Control "no-cache" always;
+
+    # deployment notes and dotfiles are not part of the site
+    location ~ (^|/)[._] {
+        return 404;
+    }
+
+    location / {
+        try_files $uri $uri/ =404;
+    }
+}

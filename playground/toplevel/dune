@@ -1,0 +1,31 @@
+; The worker links the toplevel and the compiler, but not the stdlib .cmi
+; files: it loads them from stdlib.cmis.js at start-up (--no-cmis). Only the
+; stdlib is type-checkable from user code, because only its .cmi files ship.
+; --effects=cps makes OCaml 5 effect handlers work in user code.
+
+(executable
+ (name worker)
+ (modes byte)
+ (modules worker)
+ (link_flags
+  (:standard -linkall))
+ (libraries js_of_ocaml-toplevel.worker compiler-libs.toplevel))
+
+(rule
+ (targets worker.js)
+ (action
+  (run
+   %{bin:js_of_ocaml}
+   --toplevel
+   --no-cmis
+   --effects=cps
+   --opt
+   3
+   %{dep:worker.bc}
+   -o
+   %{targets})))
+
+(rule
+ (targets stdlib.cmis.js)
+ (action
+  (run jsoo_mkcmis -o %{targets} stdlib)))

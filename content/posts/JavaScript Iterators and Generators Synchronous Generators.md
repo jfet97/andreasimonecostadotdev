@@ -1,17 +1,16 @@
-+++
-author = "Andrea Simone Costa"
-title = "JavaScript Iterators and Generators: Synchronous Generators"
-date = "2019-09-01"
-description = "All you should need to know about JavaScript Synchronous Generators."
-categories = ["javascript"]
-series = ["JavaScript Iterators and Generators"]
-tags = [
-    "synchronous",
-    "generators",
-]
-featuredImage = "/images/jsitgen/2.png"
-images = ["/images/jsitgen/2.png"]
-+++
+---
+author: "Andrea Simone Costa"
+title: "JavaScript Iterators and Generators: Synchronous Generators"
+date: "2019-09-01"
+description: "All you should need to know about JavaScript Synchronous Generators."
+categories: ["javascript"]
+series: ["JavaScript Iterators and Generators"]
+tags: ["synchronous", "generators"]
+featuredImage: "/images/jsitgen/2.png"
+images: ["/images/jsitgen/2.png"]
+lang: "en"
+slug: "javascript-iterators-and-generators-synchronous-generators"
+---
 
 __Series__: [JavaScript Iterators and Generators](/series/javascript-iterators-and-generators/)
 
@@ -23,7 +22,7 @@ In JavaScript, we are used to waiting for the completion of a subroutine before 
 Generators break this rule, allowing us to __pause__ their execution and enabling a straightforward messages system to pass information in both directions.
 Functions marked with the `async` keyword, thanks to the `await` superpower, are able to not follow the rule too because they are a direct consequence of generators.
 
-<img src="https://thepracticaldev.s3.amazonaws.com/i/w9knw1mdedq7y8fdqiyr.jpg" width="400"/>
+<img loading="lazy" decoding="async" alt="" src="https://thepracticaldev.s3.amazonaws.com/i/w9knw1mdedq7y8fdqiyr.jpg" width="400"/>
 
 There are plenty of uses cases for generators. They can be used to: implement iterators, implement producers, write asynchronous code in a synchronous fashion and implement both preemptive and non-preemptive multitasking, to name a few.
 A lot of cool projects based on them are availabe, like: [redux-saga](https://github.com/redux-saga/redux-saga), [hertzscript](https://github.com/hertzscript) and [tj/co](https://github.com/tj/co).

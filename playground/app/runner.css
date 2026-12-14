@@ -1,0 +1,221 @@
+:root {
+  color-scheme: light dark;
+  --bg: light-dark(#ffffff, #16181d);
+  --surface: light-dark(#f5f6f8, #1e2128);
+  --border: light-dark(#cfd4dc, #3a404c);
+  --text: light-dark(#1c1f24, #e6e8ec);
+  --muted: light-dark(#575e6b, #a6adba);
+  --accent: light-dark(#b54708, #f5a25d);
+  --accent-text: light-dark(#ffffff, #1c1f24);
+  --focus: light-dark(#1f5fd1, #8ab8ff);
+  --out-stdout: var(--text);
+  --out-answer: light-dark(#1d5a85, #8cc4f0);
+  --out-stderr: light-dark(#9c2a0f, #ff9a85);
+  --out-error: light-dark(#b0241b, #ff8a80);
+  --out-warning: light-dark(#7a5000, #e8c06a);
+  --out-info: var(--muted);
+  --radius: 6px;
+  --gap: 0.6rem;
+  --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font: 15px/1.45 var(--font-sans);
+}
+
+.playground {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap);
+  padding: 0.75rem;
+}
+
+.bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--gap);
+}
+
+.title {
+  margin: 0;
+  font-weight: 600;
+}
+
+.version {
+  color: var(--muted);
+  font-weight: 400;
+  font-size: 0.9em;
+}
+
+.actions {
+  display: flex;
+  gap: 0.5rem;
+}
+
+button {
+  min-width: 5.5rem;
+  min-height: 2.25rem;
+  padding: 0.35rem 0.9rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+button.primary {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-text);
+}
+
+button:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+button.link {
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--focus);
+  font: inherit;
+  text-decoration: underline;
+}
+
+:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.editor,
+.output {
+  width: 100%;
+  margin: 0;
+  padding: 0.6rem 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+  font: 14px/1.5 var(--font-mono);
+  tab-size: 2;
+}
+
+.editor {
+  display: block;
+  resize: vertical;
+  white-space: pre;
+  overflow: auto;
+}
+
+.hint,
+.status {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+.status:empty {
+  display: none;
+}
+
+.output-block {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.output-label {
+  color: var(--muted);
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.output {
+  min-height: 3rem;
+  max-height: 22rem;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.out-stdout {
+  color: var(--out-stdout);
+}
+
+.out-answer {
+  color: var(--out-answer);
+}
+
+.out-stderr {
+  color: var(--out-stderr);
+}
+
+.out-error {
+  color: var(--out-error);
+}
+
+.out-warning {
+  color: var(--out-warning);
+}
+
+.out-info {
+  color: var(--out-info);
+  font-style: italic;
+}
+
+/* narrow screens: wrap long lines instead of scrolling sideways */
+@media (max-width: 36rem) {
+  .editor {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+}
+
+/* touch screens: larger targets, and 16px text so iOS does not zoom on focus */
+@media (pointer: coarse) {
+  button {
+    min-height: 44px;
+  }
+
+  .editor {
+    font-size: 16px;
+  }
+
+  /* keyboard shortcuts do not apply; the text remains the editor's description */
+  .hint {
+    display: none;
+  }
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
