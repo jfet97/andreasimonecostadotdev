@@ -7,6 +7,6 @@
     }
   },
   "forwardPorts": [4321],
-  "postCreateCommand": "npm ci",
+  "postCreateCommand": "npm ci && npx playwright install --with-deps chromium-headless-shell",
   "remoteUser": "node"
 }
