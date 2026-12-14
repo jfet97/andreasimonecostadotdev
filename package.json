@@ -8,6 +8,7 @@
   "scripts": {
     "dev": "astro dev",
     "check": "astro check",
+    "test": "node --test \"scripts/**/*.test.mjs\"",
     "build": "astro build",
     "preview": "astro preview"
   },

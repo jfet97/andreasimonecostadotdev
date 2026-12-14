@@ -1,0 +1,91 @@
+x-comments: &comments
+  # Remark42 v1.19.0, multi-platform index with linux/arm64
+  image: ghcr.io/umputun/remark42:v1.19.0@sha256:280d40b4d18f61e5ef256740f5ad14630f181f23fabce2f6ce53811b9a20e999
+  # The image's own entrypoint needs root to chown and rewrite files; the server needs neither. Remark42
+  # reads its secrets only from the environment, so this launcher exports the private settings file into
+  # the server process alone: Docker's container configuration and every command line stay free of them.
+  # Only the listed names pass, so the file can't enable the admin password. The bootstrap service adds a
+  # random one that never leaves its private /tmp.
+  entrypoint:
+    - /bin/sh
+    - -euc
+    - |
+      while IFS= read -r line || [ -n "$$line" ]; do
+        case $$line in '' | '#'*) continue ;; esac
+        case $${line%%=*} in
+          SECRET | AUTH_GITHUB_CID | AUTH_GITHUB_CSEC | ADMIN_SHARED_ID | ADMIN_SHARED_EMAIL | TRUSTED_PROXY) export "$$line" ;;
+          *) echo "comments: unknown setting $${line%%=*}" >&2; exit 64 ;;
+        esac
+      done < /run/secrets/comments_settings
+      unset ADMIN_PASSWD
+      if [ "$${COMMENTS_BOOTSTRAP:-}" = 1 ]; then
+        umask 077
+        ADMIN_PASSWD=$$(od -An -tx1 -N24 /dev/urandom | tr -d ' \n')
+        printf 'user = "admin:%s"\n' "$$ADMIN_PASSWD" > /tmp/admin.curlrc
+        export ADMIN_PASSWD
+      fi
+      exec /srv/remark42 server
+  user: "1001:1001"
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  tmpfs:
+    - /tmp:rw,nosuid,nodev,noexec,size=32m,mode=1777
+  volumes:
+    - ${COMMENTS_STATE_DIR:?Set COMMENTS_STATE_DIR to the private state directory}:/srv/var
+  secrets: [comments_settings]
+  environment: &environment
+    REMARK_URL: https://${COMMENTS_HOST:?Set COMMENTS_HOST to the comments hostname}
+    ALLOWED_HOSTS: "'self',https://${SITE_HOST:?Set SITE_HOST to the blog hostname}"
+    SITE: andreasimonecosta
+    AUTH_ANON: "false"
+    AUTH_EMAIL_ENABLE: "false"
+    PREMODERATION: none
+    IMAGE_DISABLE: "true"
+  pids_limit: 128
+  mem_limit: 192m
+  cpus: 1.0
+  logging:
+    driver: local
+    options:
+      max-size: "5m"
+      max-file: "3"
+  healthcheck:
+    test: [CMD, /usr/local/bin/healthcheck]
+    interval: 30s
+    timeout: 3s
+    retries: 3
+    start_period: 10s
+    start_interval: 1s
+
+services:
+  comments:
+    <<: *comments
+    restart: unless-stopped
+    networks: [ingress]
+    labels:
+      traefik.enable: "true"
+      traefik.docker.network: traefik-net
+      traefik.http.routers.personal-comments.rule: Host(`${COMMENTS_HOST}`)
+      traefik.http.routers.personal-comments.entrypoints: websecure
+      traefik.http.routers.personal-comments.tls.certresolver: letsencrypt
+      traefik.http.services.personal-comments.loadbalancer.server.port: "8080"
+
+  # the same server with no network and an admin password, for imports and restores; see comments.md
+  comments-bootstrap:
+    <<: *comments
+    profiles: [bootstrap]
+    restart: "no"
+    network_mode: none
+    environment:
+      <<: *environment
+      COMMENTS_BOOTSTRAP: "1"
+
+secrets:
+  comments_settings:
+    file: ${COMMENTS_SETTINGS_FILE:?Set COMMENTS_SETTINGS_FILE to the private settings file}
+
+networks:
+  ingress:
+    external: true
+    name: traefik-net

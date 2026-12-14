@@ -1,6 +1,7 @@
 ---
 import { render } from 'astro:content';
 import SiteLayout from '../layouts/SiteLayout.astro';
+import Comments from './Comments.astro';
 import PostList from './PostList.astro';
 import ResponsiveImage from './ResponsiveImage.astro';
 import { isPublished, readMinutes, termPath, termSlug, type Post } from '../lib/content';
@@ -18,8 +19,6 @@ const draft = !isPublished(post);
 const other = opposite(lang);
 const series = data.series[0];
 const relatedId = series ? `${lang === 'it' ? 'vedi-anche-in' : 'see-also-in'}-${termSlug(series)}` : 'related-title';
-const search = new URL('https://github.com/jfet97/blog-comments/issues');
-search.searchParams.set('q', `is:issue ${Astro.url.pathname.replace(/^\//, '').replace(/\/$/, '')}`);
 ---
 <SiteLayout lang={lang} title={data.title} description={data.description} alternate={alternate} section="writing" image={data.featuredImage} draft={draft}>
   <div class="article-page">
@@ -62,14 +61,7 @@ search.searchParams.set('q', `is:issue ${Astro.url.pathname.replace(/^\//, '').r
             {data.tags.map((tag) => <li><a href={termPath(lang, 'tags', termSlug(tag))}>{tag}</a></li>)}
           </ul>
         )}
-        {!draft && (
-          <section class="article-discussion" aria-labelledby="discussion-title">
-            <h2 id="discussion-title">{labels.discussion}</h2>
-            <button type="button" class="quiet-button" data-load-comments hidden>{labels.showComments}</button>
-            <div data-comments></div>
-            <a href={search}>{labels.onGitHub}</a>
-          </section>
-        )}
+        {!draft && <Comments lang={lang} />}
       </article>
     </div>
     {related.length > 0 && (
@@ -103,35 +95,6 @@ search.searchParams.set('q', `is:issue ${Astro.url.pathname.replace(/^\//, '').r
         window.setTimeout(() => { button.textContent = italian ? 'Copia codice' : 'Copy code'; }, 1800);
       });
     }
-  }
-
-  const commentsButton = document.querySelector<HTMLButtonElement>('[data-load-comments]');
-  const comments = document.querySelector<HTMLElement>('[data-comments]');
-  if (commentsButton && comments) {
-    const theme = () => getComputedStyle(document.documentElement).colorScheme === 'dark'
-      || (!document.documentElement.dataset.theme && matchMedia('(prefers-color-scheme: dark)').matches)
-      ? 'github-dark' : 'github-light';
-    commentsButton.hidden = false;
-    commentsButton.addEventListener('click', () => {
-      commentsButton.disabled = true;
-      const script = document.createElement('script');
-      script.src = 'https://utteranc.es/client.js';
-      script.setAttribute('repo', 'jfet97/blog-comments');
-      script.setAttribute('issue-term', 'pathname');
-      script.setAttribute('label', 'Comment');
-      script.setAttribute('theme', theme());
-      script.crossOrigin = 'anonymous';
-      script.async = true;
-      script.addEventListener('load', () => { commentsButton.hidden = true; });
-      script.addEventListener('error', () => {
-        commentsButton.disabled = false;
-        script.remove();
-      });
-      comments.append(script);
-    });
-    window.addEventListener('site-theme-change', () => {
-      comments.querySelector('iframe')?.contentWindow?.postMessage({ type: 'set-theme', theme: theme() }, 'https://utteranc.es');
-    });
   }
 </script>
 <script>

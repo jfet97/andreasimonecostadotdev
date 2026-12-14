@@ -13,6 +13,8 @@ runs:
         cache: npm
     - run: npm ci
       shell: bash
+    - run: npm test
+      shell: bash
     - name: Install the browser that renders Mermaid diagrams
       run: npx playwright install --with-deps chromium-headless-shell
       shell: bash
