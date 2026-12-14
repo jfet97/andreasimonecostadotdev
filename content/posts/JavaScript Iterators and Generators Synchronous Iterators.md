@@ -1,17 +1,16 @@
-+++
-author = "Andrea Simone Costa"
-title = "JavaScript Iterators and Generators: Synchronous Iterators"
-date = "2019-08-25"
-description = "All you should need to know about JavaScript Synchronous Iterators."
-categories = ["javascript"]
-series = ["JavaScript Iterators and Generators"]
-tags = [
-    "synchronous",
-    "iterators",
-]
-featuredImage = "/images/jsitgen/1.png"
-images = ["/images/jsitgen/1.png"]
-+++
+---
+author: "Andrea Simone Costa"
+title: "JavaScript Iterators and Generators: Synchronous Iterators"
+date: "2019-08-25"
+description: "All you should need to know about JavaScript Synchronous Iterators."
+categories: ["javascript"]
+series: ["JavaScript Iterators and Generators"]
+tags: ["synchronous", "iterators"]
+featuredImage: "/images/jsitgen/1.png"
+images: ["/images/jsitgen/1.png"]
+lang: "en"
+slug: "javascript-iterators-and-generators-synchronous-iterators"
+---
 
 __Series__: [JavaScript Iterators and Generators](/series/javascript-iterators-and-generators/)
 
@@ -406,7 +405,8 @@ The outcome will be exactly the same:
 // third iteration: 3
 ```
 
-<img src="https://thepracticaldev.s3.amazonaws.com/i/71q9m1hwlri3zv4he3cu.jpg" width="350"/>
+<img loading="lazy" decoding="async" alt="" src="https://thepracticaldev.s3.amazonaws.com/i/71q9m1hwlri3zv4he3cu.jpg" width="350"/>
+
 &nbsp;
 Let's try the same with our custom iterable:
 ```js

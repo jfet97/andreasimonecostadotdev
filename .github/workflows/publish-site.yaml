@@ -1,0 +1,64 @@
+name: Publish site image
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: publish-personal-site
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    env:
+      IMAGE: ghcr.io/jfet97/andreasimonecostadotdev
+      ASTRO_TELEMETRY_DISABLED: 1
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run check
+      - run: npm run build
+        env:
+          PUBLIC_OCAML_PLAYGROUND_URL: ${{ vars.PUBLIC_OCAML_PLAYGROUND_URL }}
+      - name: Build and verify the ARM64 image
+        run: |
+          docker build --platform linux/arm64 --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            -t "$IMAGE:sha-$GITHUB_SHA" .
+          container=$(docker run --rm -d --read-only --cap-drop ALL --security-opt no-new-privileges:true \
+            --tmpfs /tmp:rw,nosuid,nodev,noexec,size=8m,mode=1777 --pids-limit 64 --memory 96m --cpus 1 \
+            -p 127.0.0.1::8080 "$IMAGE:sha-$GITHUB_SHA")
+          trap 'docker stop "$container"' EXIT
+          address=$(docker port "$container" 8080/tcp)
+          curl --fail --silent --show-error --retry 8 --retry-connrefused --retry-delay 1 "http://$address/healthz"
+          curl --fail --silent --show-error "http://$address/it/posts/" -o /dev/null
+          curl --fail --silent --show-error "http://$address/sitemap.xml" -o /dev/null
+      - name: Push the tested image to GHCR
+        shell: bash
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker push "$IMAGE:sha-$GITHUB_SHA"
+          main_tip=$(git ls-remote --exit-code origin refs/heads/main | cut -f1)
+          test -n "$main_tip"
+          if [ "$main_tip" != "$GITHUB_SHA" ]; then
+            printf '%s\n' 'This commit is no longer the main tip. Leaving latest unchanged.'
+            exit 0
+          fi
+          docker tag "$IMAGE:sha-$GITHUB_SHA" "$IMAGE:latest"
+          docker push "$IMAGE:latest"

@@ -1,15 +1,14 @@
-+++
-author = "Andrea Simone Costa"
-title = "Una furbuffa divergenza tra type level e value level"
-date = "2024-11-23"
-description = "Discutiamo di una divergenza tra type level e value level in TypeScript quando si esegue l'accesso a una proprietà nel corpo di una funzione parametrica."
-categories = ["typescript"]
-series = ["TypeScript"]
-tags = [
-    "type level",
-    "value level",
-]
-+++
+---
+author: "Andrea Simone Costa"
+title: "Una furbuffa divergenza tra type level e value level"
+date: "2024-11-23"
+description: "Discutiamo di una divergenza tra type level e value level in TypeScript quando si esegue l'accesso a una proprietà nel corpo di una funzione parametrica."
+categories: ["typescript"]
+series: ["TypeScript"]
+tags: ["type level", "value level"]
+lang: "it"
+slug: "una-furbuffa-divergenza-tra-type-level-e-value-level"
+---
 
 ## Il problema
 

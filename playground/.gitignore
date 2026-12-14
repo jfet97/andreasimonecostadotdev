@@ -1,0 +1,3 @@
+# built or fetched by scripts/toplevel.sh
+app/vendor/
+test/node_modules/

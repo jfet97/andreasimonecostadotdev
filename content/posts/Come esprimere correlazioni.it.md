@@ -1,17 +1,18 @@
-+++
-author = "Andrea Simone Costa"
-title = "Come esprimere correlazioni"
-date = "2023-08-05"
-description = "Esprimere correlazioni tra diverse entità non è mai stato così difficile"
-categories = ["typescript"]
-series = ["TypeScript"]
-published = true
-tags = [
-    "correlations",
-]
-featuredImage = "/images/esprimere_correlazioni/copertina.png"
-images = ["/images/esprimere_correlazioni/copertina.png"]
-+++
+---
+author: "Andrea Simone Costa"
+title: "Come esprimere correlazioni"
+date: "2023-08-05"
+description: "Esprimere correlazioni tra diverse entità non è mai stato così difficile"
+categories: ["typescript"]
+series: ["TypeScript"]
+published: true
+tags: ["correlations"]
+featuredImage: "/images/esprimere_correlazioni/copertina.png"
+images: ["/images/esprimere_correlazioni/copertina.png"]
+lang: "it"
+slug: "come-esprimere-correlazioni"
+translation: "correlations"
+---
 
 __Series__: [TypeScript](/it/series/typescript/)
 

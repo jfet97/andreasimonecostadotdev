@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light dark">
+    <meta name="referrer" content="no-referrer">
+    <title>OCaml playground</title>
+    <link rel="stylesheet" href="runner.css">
+    <script type="module" src="runner.js"></script>
+  </head>
+  <body>
+    <div class="playground" id="playground">
+      <div class="bar">
+        <p class="title"><span data-text="title">OCaml playground</span> <span class="version" id="version"></span></p>
+        <div class="actions">
+          <button type="button" class="primary" id="run" aria-keyshortcuts="Control+Enter Meta+Enter" disabled>Run</button>
+          <button type="button" id="reset" disabled>Reset</button>
+        </div>
+      </div>
+      <label class="visually-hidden" for="editor" data-text="editorLabel">OCaml code</label>
+      <textarea class="editor" id="editor" rows="6" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off" aria-describedby="editor-hint"></textarea>
+      <p class="hint" id="editor-hint" data-text="editorHint"></p>
+      <p class="status" id="status" role="status"></p>
+      <div class="output-block">
+        <span class="output-label" id="output-label" data-text="outputLabel">Output</span>
+        <pre class="output" id="output" tabindex="0" aria-labelledby="output-label"></pre>
+      </div>
+      <noscript><p class="status">This playground needs JavaScript to run OCaml in your browser.</p></noscript>
+    </div>
+  </body>
+</html>

@@ -1,18 +1,18 @@
-+++
-author = "Andrea Simone Costa"
-title = "Che diamine è un mapped type omomorfo?"
-date = "2023-09-14"
-description = "Cerchiamo di capire cosa intendono i signori del TypeScript quando parlano di homomorphic mapped type"
-categories = ["typescript"]
-series = ["TypeScript"]
-published = true
-tags = [
-    "mapped type",
-    "homomorphic"
-]
-featuredImage = "/images/mapped_type_omomorfi/the-what.jpg"
-images = ["/images/mapped_type_omomorfi/the-what.jpg"]
-+++
+---
+author: "Andrea Simone Costa"
+title: "Che diamine è un mapped type omomorfo?"
+date: "2023-09-14"
+description: "Cerchiamo di capire cosa intendono i signori del TypeScript quando parlano di homomorphic mapped type"
+categories: ["typescript"]
+series: ["TypeScript"]
+published: true
+tags: ["mapped type", "homomorphic"]
+featuredImage: "/images/mapped_type_omomorfi/the-what.jpg"
+images: ["/images/mapped_type_omomorfi/the-what.jpg"]
+lang: "it"
+slug: "che-diamine-è-un-mapped-type-omomorfo"
+translation: "homomorphic-mapped-type"
+---
 
 ## Introduzione
 

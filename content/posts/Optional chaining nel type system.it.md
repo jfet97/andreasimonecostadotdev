@@ -1,19 +1,16 @@
-+++
-author = "Andrea Simone Costa"
-title = "Optional chaining nel type system"
-date = "2022-05-25"
-description = "Vediamo quale è il corrispondente dell'optional chaining nel type system"
-categories = ["typescript"]
-series = ["TypeScript"]
-tags = [
-    "optional",
-    "chaining",
-    "never",
-    "keyof",
-]
-featuredImage = "/images/optional_chaining/copertina.png"
-images = ["/images/optional_chaining/copertina.png"]
-+++
+---
+author: "Andrea Simone Costa"
+title: "Optional chaining nel type system"
+date: "2022-05-25"
+description: "Vediamo quale è il corrispondente dell'optional chaining nel type system"
+categories: ["typescript"]
+series: ["TypeScript"]
+tags: ["optional", "chaining", "never", "keyof"]
+featuredImage: "/images/optional_chaining/copertina.png"
+images: ["/images/optional_chaining/copertina.png"]
+lang: "it"
+slug: "optional-chaining-nel-type-system"
+---
 
 __Series__: [TypeScript](/it/series/typescript/)
 

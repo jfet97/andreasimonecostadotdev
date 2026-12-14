@@ -1,18 +1,16 @@
-+++
-author = "Andrea Simone Costa"
-title = "Sul this e i tipi ricorsivi"
-date = "2022-04-13"
-description = "Come mantenere la corretta autoreferenza quando estendiamo un tipo ricorsivo"
-categories = ["typescript"]
-series = ["TypeScript"]
-tags = [
-    "types",
-    "recursive",
-    "this",
-]
-featuredImage = "/images/this_tipi_ricorsivi/carbon.png"
-images = ["/images/this_tipi_ricorsivi/carbon.png"]
-+++
+---
+author: "Andrea Simone Costa"
+title: "Sul this e i tipi ricorsivi"
+date: "2022-04-13"
+description: "Come mantenere la corretta autoreferenza quando estendiamo un tipo ricorsivo"
+categories: ["typescript"]
+series: ["TypeScript"]
+tags: ["types", "recursive", "this"]
+featuredImage: "/images/this_tipi_ricorsivi/carbon.png"
+images: ["/images/this_tipi_ricorsivi/carbon.png"]
+lang: "it"
+slug: "sul-this-e-i-tipi-ricorsivi"
+---
 
 __Series__: [TypeScript](/it/series/typescript/)
 
@@ -70,7 +68,7 @@ Type 'Omit<Recursive<D>, "children">[]' is not assignable to type 'Omit<R, "chil
             Type 'string' is not assignable to type '"key" | Exclude<D, "children">'.
 ```
 
-<img src="/images/this_tipi_ricorsivi/what.jpeg" width="550" style="display: block;margin-left: auto;margin-right: auto;" alt="what"/>
+<img loading="lazy" decoding="async" src="/images/this_tipi_ricorsivi/what.jpeg" width="550" style="display: block;margin-left: auto;margin-right: auto;" alt="what"/>
 
 Keep calm e concentriamoci sulla prima riga: stiamo erroneamente cercando di assegnare qualcosa di più generale, un `Omit<Recursive<D>, "children">[]`, dove è richiesto un qualcosa di più specifico, ovvero un `Omit<R, "children">[]`. In effetti il tipo di `r.children` è tipizzato come un generico `Recursive<D>`, quindi la `flatten` ricorsiva può solo restituire un `Omit<Recursive<D>, "children">[]`.\
 Il nocciolo del problema sta nel fatto che `Recursive<D>` non è assolutamente obbligato ad essere uguale al tipo `R`:

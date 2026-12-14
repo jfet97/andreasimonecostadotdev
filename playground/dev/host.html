@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light dark">
+    <title>Playground embedding demo</title>
+    <link rel="stylesheet" href="/host.css">
+    <script type="module" src="/host.js"></script>
+  </head>
+  <body>
+    <main>
+      <h1>Playground embedding demo</h1>
+      <p>This page stands in for the blog. It runs on a different site from the runner.</p>
+      <p><button type="button" id="theme">Toggle site theme</button></p>
+
+      <h2>English example</h2>
+      <figure class="ocaml-playground" id="example-en" data-ocaml-playground data-runner="%RUNNER_URL%" data-lang="en">
+        <pre><code>let rec fact n = if n &lt;= 1 then 1 else n * fact (n - 1)
+
+let () = Printf.printf "10! = %d\n" (fact 10)</code></pre>
+        <button type="button" data-ocaml-playground-open>Run</button>
+      </figure>
+
+      <h2>Esempio in italiano</h2>
+      <figure class="ocaml-playground" id="example-it" data-ocaml-playground data-runner="%RUNNER_URL%" data-lang="it">
+        <pre><code>let saluto nome = "Ciao, " ^ nome ^ "!"
+
+let () = print_endline (saluto "caffè")</code></pre>
+        <button type="button" data-ocaml-playground-open>Esegui</button>
+      </figure>
+
+      <h2>Misconfigured: runner on the site origin</h2>
+      <figure class="ocaml-playground" id="example-misconfigured" data-ocaml-playground data-runner="/" data-lang="en">
+        <pre><code>print_endline "this must stay static"</code></pre>
+        <button type="button" data-ocaml-playground-open>Run</button>
+      </figure>
+    </main>
+  </body>
+</html>
