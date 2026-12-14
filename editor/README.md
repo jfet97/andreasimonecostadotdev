@@ -89,10 +89,17 @@ Keep the real values out of the repository.
      events.
    - Where can this GitHub App be installed: only on this account.
 3. **Install the App** on the owner's account, for the site repository only.
+   GitHub can ask for a private key first ("You must generate a private key in
+   order to install your GitHub App"). Generate one on the App page and keep the
+   downloaded `.pem` file in the owner's password vault. The key lets the App
+   act as itself, for example to request installation tokens. The editor acts
+   only for the signed-in owner and never uses it: never copy it to the server
+   or mount it in the editor. GitHub refuses to delete an App's only key until
+   another one exists, so keep it in the vault.
 4. **Record the Client ID** from the App page. It is not secret.
-5. **Generate a client secret** on the App page. Do not generate a private
-   key; the editor does not use one. Save the secret on the server in a file
-   outside the repository that only the container user can read:
+5. **Generate a client secret** on the App page. The Client ID and this secret
+   are the only App credentials the editor gets. Save the secret on the server
+   in a file outside the repository that only the container user can read:
 
    ```sh
    # paste the secret, press Enter, then Ctrl-D; it stays out of the shell history
