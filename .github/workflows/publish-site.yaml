@@ -19,7 +19,7 @@ jobs:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 15
     env:
-      IMAGE: ghcr.io/jfet97/andreasimonecostadotdev-origin
+      IMAGE: ghcr.io/jfet97/andreasimonecostadotdev-release
       ASTRO_TELEMETRY_DISABLED: 1
       PUBLIC_OCAML_PLAYGROUND_URL: ${{ vars.PUBLIC_OCAML_PLAYGROUND_URL }}
     steps:
@@ -34,7 +34,20 @@ jobs:
         env:
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          status=$(curl --silent --show-error --max-time 10 --output /dev/null --write-out '%{http_code}' \
+            --get --data-urlencode 'service=ghcr.io' \
+            --data-urlencode "scope=repository:${IMAGE#ghcr.io/}:pull" https://ghcr.io/token)
+          if [[ "$status" != 401 && "$status" != 403 ]]; then
+            printf '::error::Publishing blocked: GHCR did not deny anonymous access (HTTP %s).\n' "$status"
+            exit 1
+          fi
+
           printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          if ! docker manifest inspect "$IMAGE:bootstrap" >/dev/null; then
+            printf '%s\n' '::error::Publishing requires an existing private package with a bootstrap tag and Actions access.'
+            exit 1
+          fi
+
           docker push "$IMAGE:sha-$GITHUB_SHA"
           main_tip=$(git ls-remote --exit-code origin refs/heads/main | cut -f1)
           test -n "$main_tip"
