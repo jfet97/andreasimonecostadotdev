@@ -1,6 +1,8 @@
 ---
 import '@fontsource-variable/fraunces/wght.css';
 import '@fontsource-variable/inter';
+import { getImage } from 'astro:assets';
+import avatar from '../../static/images/avatar.jpg';
 import '../styles/site.css';
 import { author, copy, languageName, localPath, opposite, type Language } from '../lib/site';
 
@@ -19,6 +21,7 @@ const labels = copy[lang];
 const other = opposite(lang);
 const canonical = new URL(Astro.url.pathname, Astro.site);
 const socialImage = new URL(image ?? '/images/avatar.jpg', Astro.site);
+const favicon = await getImage({ src: avatar, width: 32, height: 32, fit: 'cover', format: 'png' });
 const feed = localPath(lang, '/index.xml');
 const nav = [
   ['writing', localPath(lang, '/posts/')],
@@ -34,7 +37,7 @@ const nav = [
     <meta name="description" content={description} />
     {draft && <meta name="robots" content="noindex, nofollow" />}
     <title>{title ? `${title} | ${author}` : author}</title>
-    <link rel="icon" href="/images/favicon.png" type="image/png" />
+    <link rel="icon" href={favicon.src} type="image/png" sizes="32x32" />
     <link rel="canonical" href={canonical} />
     <link rel="alternate" type="application/rss+xml" title={labels.rss} href={feed} />
     {alternate && <link rel="alternate" hreflang={lang} href={canonical} />}
