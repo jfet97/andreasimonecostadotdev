@@ -22,7 +22,7 @@ site origin ─────────> └──> static site container (uncha
 | `server/` | HTTP server: sign-in, sessions, drafts, preview, publishing. |
 | `app/` | The editor page, its script and style. No build step. |
 | `preview/` | Astro project that renders one draft with `src/components/Article.astro`. |
-| `test/` | Regression tests with a fake GitHub. Run `npm run test:editor`. |
+| `test/` | Regression tests with a fake GitHub. Run `npm run build`, then `npm run test:editor`: the header test serves the built site. |
 
 ## How it works
 
@@ -33,10 +33,11 @@ and the editor revokes its token at once. A session is an opaque random ID in a
 `__Host-` cookie (`HttpOnly`, `Secure`, `SameSite=Strict`) on the editor's
 origin only. Sessions and tokens live only in memory; a restart signs the owner
 out. Signing out expires only the editor's own cookies. Every route except the
-sign-in pages and `/healthz` refuses requests without a session, including the
-preview and its assets. The editor refuses requests for any host other than the
-one in `EDITOR_PUBLIC_ORIGIN`, and requests that other sites start, except links
-to its sign-in pages.
+sign-in and sign-out pages, the session hint and `/healthz` refuses requests
+without a session, including the preview and its assets. The editor refuses
+requests for any host other than the one in `EDITOR_PUBLIC_ORIGIN`, and requests
+that other sites start, except links to its sign-in and sign-out pages and the
+session hint below.
 
 **Drafts.** Each draft is a JSON file in `EDITOR_DATA_DIR` (folder mode 0700,
 file mode 0600). Saves carry a revision number, so two tabs cannot overwrite
@@ -109,6 +110,26 @@ request's head, and never from `main` as it is now. If it cannot confirm that
 version, Publish is refused in the same way. Opening, saving and previewing
 never write to GitHub.
 
+**The site's header.** When the site is built with `PUBLIC_EDITOR_ORIGIN`, the
+editor's origin, each page asks the editor whether the owner is signed in in
+this browser, with a credentialed GET of `/editor/api/session-hint`. The editor
+answers `{"signedIn": true}` or `{"signedIn": false}` and nothing else, and lets
+only `EDITOR_SITE_ORIGIN` read it (CORS for that exact origin, `Vary: Origin`,
+`no-store`). It refuses other origins, other methods, preflights and requests
+that are not a script's fetch, without CORS headers, and it never sets a
+cookie. The session cookie stays on the editor's host, so the site's scripts,
+comment scripts included, learn only that answer. A page shows Login first and
+switches only on a clear yes; an error, a timeout or any other answer keeps
+Login, and a page restored from the back-forward cache asks again. For the
+owner, the page of a published Markdown article shows Edit and Sign out
+(Modifica and Esci in Italian), and every other page shows Sign out only.
+Edit opens `/editor/#/edit?path=<address of the article>`: the editor accepts
+only an address that the site's current `/posts.json` lists, for a `.md` file,
+and opens the same draft as the Edit button of the list. Sign out opens
+`/editor/auth/signout`, which asks first; only its form, a same-origin POST,
+ends the session, and the editor then returns to that page of the site, or to
+its homepage for any other address. The drafts stay.
+
 ## Provision
 
 These steps need the site owner's GitHub account, the site's DNS and access to
@@ -171,6 +192,11 @@ Keep the real values out of the repository.
 9. **Check** `https://EDITOR_HOSTNAME/editor/`: sign in as the owner, create a
    draft and preview it. Then sign in with another GitHub account and confirm
    that the editor refuses it.
+
+10. **Show the owner's controls in the site's header**: set the repository
+    variable `PUBLIC_EDITOR_ORIGIN` (Settings, Secrets and variables, Actions,
+    Variables) to `https://EDITOR_HOSTNAME`, after the editor runs. The next
+    site build uses it. Without it, the header shows only Login.
 
 To rotate the client secret, generate a new one on the App page, replace the
 file, restart the editor and delete the old secret on GitHub. To remove access

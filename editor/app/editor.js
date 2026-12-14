@@ -567,6 +567,23 @@ async function showDraft(id, view) {
   refreshStatus();
 }
 
+/**
+ * Opens the draft of a published article from the Edit link on its page of the site, which gives the
+ * page's address. The draft then replaces this address in the history, so Back returns to the site.
+ * @param {string} encoded the article's address on the site, URL-encoded @param {number} view
+ */
+async function editFromSite(encoded, view) {
+  /** @type {string} */
+  let path;
+  try {
+    path = decodeURIComponent(encoded);
+  } catch {
+    throw new Error('This Edit link is not valid. Open the article from the published list instead.');
+  }
+  const { draft } = await api('/api/published/edit', { method: 'POST', body: { path } });
+  if (state.view === view) location.replace(`#/drafts/${draft.id}`);
+}
+
 let shownHash = '';
 async function route() {
   const target = location.hash;
@@ -584,8 +601,10 @@ async function route() {
   element('draft-view').hidden = true;
   element('list-view').hidden = true;
   const match = /^#\/drafts\/([0-9a-f]{16})$/.exec(target);
+  const edit = /^#\/edit\?path=([^&#]*)$/.exec(target);
   try {
     if (match) await showDraft(match[1], view);
+    else if (edit) await editFromSite(edit[1], view);
     else await showList(view);
   } catch (error) {
     if (state.view === view) report(error, { label: 'Back to drafts', run: () => { location.hash = '#/'; } });

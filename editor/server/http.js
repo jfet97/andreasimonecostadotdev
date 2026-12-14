@@ -84,5 +84,18 @@ export async function readJson(req, limit = 1024 * 1024) {
   }
 }
 
+/** A small HTML form submission. @param {Request} req @param {number} limit */
+export async function readForm(req, limit = 4096) {
+  if (!/^application\/x-www-form-urlencoded(;|$)/i.test(req.headers['content-type'] ?? '')) throw new HttpError(415, 'Send a form.');
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of req) {
+    size += chunk.length;
+    if (size > limit) throw new HttpError(413, 'The request is too large.');
+    chunks.push(chunk);
+  }
+  return new URLSearchParams(Buffer.concat(chunks).toString('utf8'));
+}
+
 /** @param {string} value */
 export const escapeHtml = (value) => value.replace(/[&<>"']/g, (char) => `&#${char.charCodeAt(0)};`);
