@@ -1,0 +1,65 @@
+import assert from 'node:assert/strict';
+
+const origin = new URL(process.argv[2]);
+const canonicalOrigin = 'https://andreasimonecosta.dev';
+const draft = '/posts/ocaml-snippet-preview/';
+
+async function get(path, status = 200) {
+  const response = await fetch(new URL(path, origin), {
+    redirect: 'manual',
+    signal: AbortSignal.timeout(5000),
+  });
+  assert.equal(response.status, status, `${path} should return HTTP ${status}`);
+  return response;
+}
+
+assert.equal((await (await get('/healthz')).text()).trim(), 'ok');
+
+const home = await (await get('/')).text();
+const portrait = home.match(/\bsrc=["']?(\/_astro\/[^\s"'<>]+\.webp)(?=[\s"'>])/);
+assert.ok(portrait, 'the homepage should use an optimized image');
+const image = await get(portrait[1]);
+assert.equal(image.headers.get('content-type'), 'image/webp');
+await image.body?.cancel();
+
+const editions = [
+  {
+    lang: 'en', archive: '/posts/', feed: '/index.xml', sitemap: '/en/sitemap.xml',
+    article: '/posts/what-the-heck-is-a-homomorphic-mapped-type/',
+  },
+  {
+    lang: 'it', archive: '/it/posts/', feed: '/it/index.xml', sitemap: '/it/sitemap.xml',
+    article: '/it/posts/che-diamine-%C3%A8-un-mapped-type-omomorfo/',
+  },
+];
+
+const sitemapIndex = await (await get('/sitemap.xml')).text();
+
+for (const edition of editions) {
+  assert.ok(
+    sitemapIndex.includes(`<loc>${canonicalOrigin}${edition.sitemap}</loc>`),
+    `the sitemap index should list ${edition.sitemap}`,
+  );
+  const alternate = editions.find(({ lang }) => lang !== edition.lang);
+  const article = await (await get(edition.article)).text();
+  const canonical = canonicalOrigin + edition.article;
+  assert.ok(article.includes(`<html lang="${edition.lang}"`), `wrong language for ${edition.article}`);
+  assert.ok(article.includes(`rel="canonical" href="${canonical}"`), `wrong canonical URL for ${edition.article}`);
+  assert.ok(
+    article.includes(`hreflang="${alternate.lang}" href="${canonicalOrigin}${alternate.article}"`),
+    `missing translation for ${edition.article}`,
+  );
+  const archive = await (await get(edition.archive)).text();
+  assert.ok(archive.includes(`href="${edition.article}"`), `${edition.archive} should link to the public article`);
+  assert.ok(!archive.includes(draft), `${edition.archive} should exclude drafts`);
+
+  for (const path of [edition.feed, edition.sitemap]) {
+    const xml = await (await get(path)).text();
+    assert.ok(xml.includes(canonical), `${path} should link to the public article`);
+    assert.ok(!xml.includes(draft), `${path} should exclude drafts`);
+  }
+}
+
+const missing = await (await get(draft, 404)).text();
+assert.ok(missing.includes('Page not found'), 'the static origin should serve the site 404');
+console.log('Site smoke checks passed: health, images, bilingual article URLs, feeds, sitemaps and draft exclusion.');

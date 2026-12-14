@@ -1,0 +1,34 @@
+name: Build and verify site
+description: Check Astro and smoke-test its ARM64 serving image.
+inputs:
+  image:
+    description: Tag for the locally built image.
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+      with:
+        node-version: 24
+        cache: npm
+    - run: npm ci
+      shell: bash
+    - run: npm run check
+      shell: bash
+    - run: npm run build
+      shell: bash
+    - name: Build and verify the ARM64 image
+      shell: bash
+      env:
+        SITE_IMAGE: ${{ inputs.image }}
+      run: |
+        docker build --platform linux/arm64 --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+          --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+          -t "$SITE_IMAGE" .
+        container=$(docker run --rm -d --read-only --cap-drop ALL --security-opt no-new-privileges:true \
+          --tmpfs /tmp:rw,nosuid,nodev,noexec,size=8m,mode=1777 --pids-limit 64 --memory 96m --cpus 1 \
+          -p 127.0.0.1::8080 "$SITE_IMAGE")
+        trap 'docker stop "$container"' EXIT
+        address=$(docker port "$container" 8080/tcp)
+        curl --fail --silent --show-error --retry 8 --retry-connrefused --retry-delay 1 "http://$address/healthz"
+        node scripts/smoke-site.mjs "http://$address"
