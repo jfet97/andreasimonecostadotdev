@@ -74,8 +74,20 @@ img { max-width: 100%; height: auto; }
 .site-nav a, .site-controls, .site-footer nav { font-size: .86rem; font-weight: 560; }
 .site-nav a[aria-current], .site-nav a:hover, .site-footer a:hover { color: var(--accent); text-decoration: underline; }
 .site-controls { justify-content: flex-end; gap: .75rem; }
+.language-and-login { display: flex; align-items: center; gap: .5rem; }
 .language-link { color: var(--accent); text-decoration: none; padding: .3rem .1rem; }
 .language-link:hover { text-decoration: underline; }
+.login-link {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: 2.75rem;
+  padding-inline: .65rem;
+  border: 1px solid var(--rule);
+  border-radius: .35rem;
+  color: var(--ink);
+  text-decoration: none;
+}
+.login-link:hover { border-color: var(--accent); color: var(--accent); }
 .theme-control {
   display: flex;
   align-items: center;
@@ -115,19 +127,6 @@ img { max-width: 100%; height: auto; }
   font-weight: 620;
 }
 .action-link:hover { text-decoration: underline; }
-.hero-links { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem; }
-/* the owner's way in: present, but quieter than the reader's links */
-.editor-link {
-  display: inline-flex;
-  align-items: center;
-  min-block-size: 2.75rem;
-  padding-inline: .5rem;
-  color: var(--muted);
-  font-size: .85rem;
-  font-weight: 620;
-  text-decoration: none;
-}
-.editor-link:hover { color: var(--ink); text-decoration: underline; }
 .portrait {
   position: relative;
   isolation: isolate;
@@ -409,7 +408,7 @@ img { max-width: 100%; height: auto; }
   .home-hero > div:first-child { display: contents; }
   .home-hero h1 { grid-column: 1; grid-row: 1; font-size: clamp(2rem, 10vw, 4.2rem); letter-spacing: -.062em; }
   .home-hero p { grid-column: 1 / -1; margin: 1.2rem 0 1.4rem; max-width: 28ch; }
-  .home-hero .hero-links { grid-column: 1 / -1; }
+  .home-hero .action-link { grid-column: 1 / -1; justify-self: start; }
   .portrait { grid-column: 2; grid-row: 1; margin: 0 .35rem .35rem 0; }
   .portrait::before { inset: .35rem -.35rem -.35rem .35rem; }
   .section-heading { align-items: center; }
