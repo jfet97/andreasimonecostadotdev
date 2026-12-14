@@ -12,12 +12,45 @@ const repository = 'site-owner/site';
 const clientId = 'Iv1.test';
 const clientSecret = 'test-client-secret';
 
+/** The public site's article index, as the site build writes it. */
+export const publishedIndex = {
+  posts: [
+    { title: 'An older article', date: '2024-03-01', lang: 'en', path: '/posts/an-older-article/' },
+    { title: 'Un articolo <b>in italiano</b>', date: '2025-01-15', lang: 'it', path: '/it/posts/un-articolo-in-italiano/' },
+    { title: 'The newest article', date: '2025-06-01', lang: 'en', path: '/posts/the-newest-article/' },
+  ],
+};
+
+/**
+ * A stand-in for the public site. It serves the article index unless a test sets its own handler.
+ * @returns {Promise<{ url: string, requests: string[], handler: ((req: import('node:http').IncomingMessage, res: import('node:http').ServerResponse) => void) | null, close(): Promise<void> }>}
+ */
+async function startSite() {
+  const server = createServer((req, res) => {
+    site.requests.push(`${req.method} ${req.url}`);
+    if (site.handler) return site.handler(req, res);
+    if (req.url !== '/posts.json') return void res.writeHead(404).end();
+    res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(publishedIndex));
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(undefined)));
+  const site = {
+    url: `http://127.0.0.1:${/** @type {import('node:net').AddressInfo} */ (server.address()).port}`,
+    /** @type {string[]} */
+    requests: [],
+    /** @type {((req: import('node:http').IncomingMessage, res: import('node:http').ServerResponse) => void) | null} */
+    handler: null,
+    close: () => new Promise((resolve) => { server.closeAllConnections(); server.close(() => resolve(undefined)); }),
+  };
+  return site;
+}
+
 /** Starts a fake GitHub and the editor on loopback ports, with private folders under the system temp folder. */
 export async function startEditor() {
   const folder = await mkdtemp(join(tmpdir(), 'site-editor-test-'));
   const secretFile = join(folder, 'client-secret');
   await writeFile(secretFile, `${clientSecret}\n`, { mode: 0o600 });
   const github = await startGitHub({ clientId, clientSecret, repository, users: { owner, other } });
+  const site = await startSite();
 
   /** @type {(req: import('node:http').IncomingMessage, res: import('node:http').ServerResponse) => void} */
   let handler = (_req, res) => void res.end();
@@ -34,6 +67,7 @@ export async function startEditor() {
     EDITOR_TMP_DIR: join(folder, 'tmp'),
     EDITOR_GITHUB_URL: github.url,
     EDITOR_GITHUB_API_URL: github.url,
+    EDITOR_SITE_ORIGIN: site.url,
   };
   const start = async () => { handler = await createEditor(loadConfig(env)); };
   await start();
@@ -41,6 +75,7 @@ export async function startEditor() {
   return {
     origin,
     github,
+    site,
     folder,
     /** a new editor process on the same data folder: drafts stay, sessions do not */
     restart: start,
@@ -48,6 +83,7 @@ export async function startEditor() {
     async close() {
       await new Promise((resolve) => server.close(() => resolve(undefined)));
       await github.close();
+      await site.close();
       await rm(folder, { recursive: true, force: true });
     },
   };

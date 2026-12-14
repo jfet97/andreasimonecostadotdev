@@ -8,6 +8,7 @@ import { DraftStore } from './drafts.js';
 import { GitHubError, Publisher } from './github.js';
 import { HttpError, cookie, cookies, documentCsp, escapeHtml, readJson, send, sendJson } from './http.js';
 import { PreviewError, Previewer } from './preview.js';
+import { publishedArticles } from './published.js';
 
 /** @typedef {import('./http.js').Request} Request @typedef {import('./http.js').Response} Response */
 
@@ -181,6 +182,9 @@ export async function createEditor(config) {
     if (preview && method === 'GET') return sendPreview(res, preview[1], url.searchParams.get('theme'));
 
     if (path === '/editor/api/session' && method === 'GET') return sendJson(res, 200, { login: session.login, id: session.userId });
+    if (path === '/editor/api/published' && method === 'GET') {
+      return sendJson(res, 200, { site: config.siteOrigin, posts: await publishedArticles(config.siteOrigin) });
+    }
     if (path === '/editor/api/drafts') {
       if (method === 'GET') return sendJson(res, 200, { drafts: (await store.list()).map(summary) });
       if (method === 'POST') return sendJson(res, 201, { draft: await store.create() });

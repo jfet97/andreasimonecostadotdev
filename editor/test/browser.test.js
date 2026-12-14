@@ -123,3 +123,80 @@ test('a late publish result does not move the editor to another draft', async ()
   assert.equal(kept.fields.body, 'Text of the first draft.');
   await context.close();
 });
+
+test('the list shows the site\'s published articles apart from the drafts, and retries when the site fails', async () => {
+  const { context, page } = await signedIn();
+  await newDraft(page, 'A private draft', 'Not on the site.');
+  await page.locator('#draft-view a.back').click();
+  const published = page.locator('#published li');
+  await published.nth(2).waitFor();
+  assert.equal(await published.count(), 3);
+  assert.equal(await page.locator('#published-state').textContent(), '3 on the site: 2 English, 1 Italiano.');
+  const newest = published.first().locator('a');
+  assert.equal(await newest.getAttribute('href'), `${editor.site.url}/posts/the-newest-article/`);
+  assert.equal(await newest.getAttribute('target'), '_blank');
+  // titles are text, never markup
+  const italian = published.nth(1).locator('strong');
+  assert.equal(await italian.textContent(), 'Un articolo <b>in italiano</b>');
+  assert.equal(await italian.getAttribute('lang'), 'it');
+  assert.equal(await page.locator('#published b').count(), 0);
+  assert.equal(await page.locator('#drafts li', { hasText: 'A private draft' }).count(), 1, 'drafts stay in their own list');
+  assert.equal(await page.locator('#published', { hasText: 'A private draft' }).count(), 0);
+
+  editor.site.handler = (_req, res) => void res.writeHead(503).end();
+  try {
+    await page.reload();
+    await page.locator('#published-retry').waitFor();
+    assert.match(/** @type {string} */ (await page.locator('#published-state').textContent()), /could not be loaded/);
+    assert.equal(await page.locator('#drafts li', { hasText: 'A private draft' }).count(), 1, 'drafts still load');
+    assert.equal(await page.locator('#error').isVisible(), false);
+  } finally {
+    editor.site.handler = null;
+  }
+  await page.locator('#published-retry').click();
+  await published.nth(2).waitFor();
+  assert.equal(await page.locator('#published-retry').isVisible(), false);
+  await context.close();
+});
+
+test('the bar lines up its controls at every width, in both color schemes', async () => {
+  for (const [width, height] of [[1280, 800], [390, 844], [320, 640]]) {
+    for (const colorScheme of /** @type {const} */ (['light', 'dark'])) {
+      const context = await browser.newContext({ viewport: { width, height }, colorScheme });
+      const page = await context.newPage();
+      await page.goto(`${editor.origin}/editor/auth/login`);
+      await page.locator('#account:not(:empty)').waitFor();
+      const where = `${width}px ${colorScheme}`;
+      const box = async (/** @type {string} */ selector) => /** @type {{ x: number, y: number, width: number, height: number }} */ (await page.locator(selector).boundingBox());
+      const [brand, theme, account, signOut, newDraftButton] = await Promise.all(['.brand', '#theme', '#account', '#sign-out', '#new-draft'].map(box));
+
+      assert.equal(theme.height, signOut.height, `${where}: the theme menu and Sign out have one height`);
+      assert.ok(theme.height >= 44, `${where}: touch-sized controls`);
+      const middle = (/** @type {{ y: number, height: number }} */ b) => b.y + b.height / 2;
+      assert.ok(Math.abs(middle(account) - middle(signOut)) <= 1, `${where}: the account name is centered on the buttons`);
+      assert.ok(Math.abs(middle(theme) - middle(signOut)) <= 1, `${where}: the controls share one row`);
+      assert.ok(Math.abs(signOut.x + signOut.width - (newDraftButton.x + newDraftButton.width)) <= 1, `${where}: the bar ends where the list ends`);
+      assert.ok(Math.abs(brand.x - (width >= 800 ? (width - 768) / 2 : 16)) <= 1, `${where}: the bar starts where the list starts`);
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${where}: nothing overflows the page`);
+      if (width < 544) {
+        assert.ok(theme.y > brand.y + brand.height - 1, `${where}: the controls take their own row`);
+        assert.ok(Math.abs(theme.x - brand.x) <= 1, `${where}: the theme menu starts at the edge`);
+      } else {
+        assert.ok(Math.abs(middle(brand) - middle(signOut)) <= 1, `${where}: one row on a wide bar`);
+      }
+
+      const colors = await page.evaluate(() => {
+        const style = (/** @type {string} */ id) => getComputedStyle(/** @type {HTMLElement} */ (document.getElementById(id)));
+        return { select: style('theme').color, button: style('sign-out').color, body: getComputedStyle(document.body).backgroundColor, field: style('theme').backgroundColor };
+      });
+      assert.equal(colors.select, colors.button, `${where}: one text color`);
+      assert.equal(colors.field, colors.body, `${where}: the theme menu sits on the page color`);
+
+      await page.keyboard.press('Tab');
+      await page.keyboard.press('Tab');
+      assert.equal(await page.evaluate(() => document.activeElement?.id), 'theme');
+      assert.equal(await page.locator('#theme').evaluate((element) => getComputedStyle(element).outlineStyle), 'solid', `${where}: focus is visible`);
+      await context.close();
+    }
+  }
+});

@@ -11,6 +11,7 @@ services:
       EDITOR_OWNER_ID: ${EDITOR_OWNER_ID:?Set EDITOR_OWNER_ID to the owner's numeric GitHub user ID}
       EDITOR_GITHUB_CLIENT_ID: ${EDITOR_GITHUB_CLIENT_ID:?Set EDITOR_GITHUB_CLIENT_ID to the GitHub App client ID}
       EDITOR_GITHUB_CLIENT_SECRET_FILE: /run/secrets/editor_github_client_secret
+      EDITOR_SITE_ORIGIN: https://${SITE_HOST:?Set SITE_HOST to the site hostname}
     secrets: [editor_github_client_secret]
     volumes:
       - drafts:/data

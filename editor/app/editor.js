@@ -444,11 +444,54 @@ element('delete').addEventListener('click', async () => {
 });
 
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+// article dates are calendar days, as the site shows them
+const dayFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeZone: 'UTC' });
+const languageNames = { en: 'English', it: 'Italiano' };
+
+/** The site's own list of published articles. It loads apart from the drafts, and fails apart from them. @param {number} view */
+async function showPublished(view) {
+  const status = element('published-state');
+  const retry = element('published-retry');
+  status.className = '';
+  status.textContent = 'Loading the published articles...';
+  retry.hidden = true;
+  element('published').replaceChildren();
+  try {
+    const { posts } = /** @type {{ posts: { title: string, date: string, lang: 'en' | 'it', url: string }[] }} */ (await api('/api/published'));
+    if (state.view !== view) return;
+    const count = (/** @type {string} */ lang) => posts.filter((post) => post.lang === lang).length;
+    status.textContent = posts.length
+      ? `${posts.length} on the site: ${count('en')} English, ${count('it')} Italiano.`
+      : 'The site has no published articles yet.';
+    element('published').replaceChildren(...posts.map((post) => {
+      const item = document.createElement('li');
+      const link = Object.assign(document.createElement('a'), { href: post.url, rel: 'noreferrer', target: '_blank' });
+      const title = Object.assign(document.createElement('strong'), { textContent: post.title, lang: post.lang });
+      const meta = Object.assign(document.createElement('span'), {
+        textContent: `${languageNames[post.lang]}, published ${dayFormat.format(new Date(`${post.date}T00:00:00Z`))}`,
+      });
+      const tab = Object.assign(document.createElement('span'), { className: 'visually-hidden', textContent: ' (opens in a new tab)' });
+      link.append(title, meta, tab);
+      item.append(link);
+      return item;
+    }));
+  } catch (error) {
+    if (state.view !== view) return;
+    if (error instanceof ApiError && error.status === 401) return sessionEnded();
+    status.className = 'failed';
+    status.textContent = `The published articles could not be loaded. ${error instanceof Error ? error.message : ''}`;
+    retry.hidden = false;
+  }
+}
+element('published-retry').addEventListener('click', () => {
+  if (!element('list-view').hidden) void showPublished(state.view);
+});
 
 /** @param {number} view */
 async function showList(view) {
   element('list-view').hidden = false;
-  document.title = 'Drafts | Site editor';
+  document.title = 'Articles | Site editor';
+  void showPublished(view);
   const { drafts } = await api('/api/drafts');
   if (state.view !== view) return;
   element('list-empty').hidden = drafts.length > 0;
@@ -528,5 +571,10 @@ element('sign-out').addEventListener('click', async () => {
   location.assign('/editor/');
 });
 
-api('/api/session').then(({ login }) => { element('account').textContent = login; }, () => {});
+api('/api/session').then(({ login }) => {
+  const account = element('account');
+  account.textContent = login;
+  // a long name is cut short on screen; the full one stays in the page and shows on hover
+  account.title = login;
+}, () => {});
 route();

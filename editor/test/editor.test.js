@@ -6,7 +6,7 @@ import { articleFile } from '../server/article.js';
 import { loadConfig } from '../server/config.js';
 import { assertEditorBranch } from '../server/github.js';
 import { childEnv } from '../server/preview.js';
-import { article, other, owner, startEditor } from './harness.js';
+import { article, other, owner, publishedIndex, startEditor } from './harness.js';
 
 /** @type {Awaited<ReturnType<typeof startEditor>>} */
 let editor;
@@ -42,7 +42,7 @@ describe('access', () => {
       ['GET', '/editor/api/drafts'], ['POST', '/editor/api/drafts'], ['GET', `/editor/api/drafts/${id}`],
       ['PUT', `/editor/api/drafts/${id}`], ['DELETE', `/editor/api/drafts/${id}`], ['GET', `/editor/api/drafts/${id}/status`],
       ['POST', `/editor/api/drafts/${id}/publish`], ['GET', `/editor/preview/drafts/${id}`], ['GET', '/editor/preview/_astro/site.css'],
-      ['POST', '/editor/auth/logout'], ['GET', '/editor/unknown'],
+      ['GET', '/editor/api/published'], ['POST', '/editor/auth/logout'], ['GET', '/editor/unknown'],
     ]) {
       const response = await client.fetch(path, { method, body: method === 'GET' ? undefined : {} });
       assert.equal(response.status, 401, `${method} ${path}`);
@@ -192,6 +192,76 @@ describe('drafts', () => {
       article().body.trim(),
       '',
     ].join('\n'));
+  });
+});
+
+describe('published articles', () => {
+  test('come from the site index, in both languages, with links on the site only', async () => {
+    const { site } = editor;
+    const anonymous = editor.client();
+    const before = site.requests.length;
+    assert.equal((await anonymous.fetch('/editor/api/published')).status, 401);
+    assert.equal(site.requests.length, before, 'no session, no request to the site');
+
+    const client = editor.client();
+    await client.signIn(owner.login);
+    const draft = await newDraft(client);
+    const { status, data } = await client.json('/editor/api/published');
+    assert.equal(status, 200);
+    assert.equal(data.site, site.url);
+    assert.deepEqual(site.requests.slice(before), ['GET /posts.json']);
+    assert.deepEqual(data.posts, [
+      { title: 'The newest article', date: '2025-06-01', lang: 'en', url: `${site.url}/posts/the-newest-article/` },
+      { title: 'Un articolo <b>in italiano</b>', date: '2025-01-15', lang: 'it', url: `${site.url}/it/posts/un-articolo-in-italiano/` },
+      { title: 'An older article', date: '2024-03-01', lang: 'en', url: `${site.url}/posts/an-older-article/` },
+    ]);
+    assert.equal(publishedIndex.posts.length, data.posts.length);
+    // the private drafts stay apart from the public list
+    assert.ok(!JSON.stringify(data).includes(draft.id));
+    assert.ok((await client.json('/editor/api/drafts')).data.drafts.some((/** @type {{ id: string }} */ item) => item.id === draft.id));
+  });
+
+  test('a broken, hostile or unreachable index fails on its own and is never followed elsewhere', async () => {
+    const { site } = editor;
+    const client = editor.client();
+    await client.signIn(owner.login);
+    /** @type {[string, (req: import('node:http').IncomingMessage, res: import('node:http').ServerResponse) => void][]} */
+    const cases = [
+      ['server error', (_req, res) => void res.writeHead(500).end()],
+      ['not JSON', (_req, res) => void res.writeHead(200, { 'Content-Type': 'application/json' }).end('<html>')],
+      ['redirect', (_req, res) => void res.writeHead(302, { Location: 'https://elsewhere.test/posts.json' }).end()],
+      ['too large', (_req, res) => void res.writeHead(200).end(JSON.stringify({ posts: [], pad: 'x'.repeat(600 * 1024) }))],
+      ['link to another origin', (_req, res) => void res.writeHead(200).end(JSON.stringify({ posts: [{ ...publishedIndex.posts[0], path: '//elsewhere.test/posts/x/' }] }))],
+      ['script link', (_req, res) => void res.writeHead(200).end(JSON.stringify({ posts: [{ ...publishedIndex.posts[0], path: 'javascript:alert(1)' }] }))],
+      ['bad language', (_req, res) => void res.writeHead(200).end(JSON.stringify({ posts: [{ ...publishedIndex.posts[0], lang: 'fr' }] }))],
+    ];
+    try {
+      for (const [name, handler] of cases) {
+        site.handler = handler;
+        const { status, data } = await client.json('/editor/api/published');
+        assert.equal(status, 502, name);
+        assert.equal(typeof data.error, 'string', name);
+        assert.equal(data.posts, undefined, name);
+      }
+      // drafts do not depend on the site
+      assert.equal((await client.fetch('/editor/api/drafts')).status, 200);
+    } finally {
+      site.handler = null;
+    }
+    assert.equal((await client.fetch('/editor/api/published')).status, 200, 'a retry works once the site recovers');
+    assert.ok(!site.requests.some((line) => !line.startsWith('GET /posts.json')), 'only the index is requested');
+  });
+
+  test('the site origin is fixed by configuration and must be HTTPS', () => {
+    const env = {
+      EDITOR_OWNER_ID: '1', EDITOR_GITHUB_CLIENT_ID: 'Iv1.test', EDITOR_DATA_DIR: '/tmp/x', EDITOR_PUBLIC_ORIGIN: 'https://editor.site.test',
+      EDITOR_GITHUB_CLIENT_SECRET_FILE: join(editor.folder, 'client-secret'),
+    };
+    assert.equal(loadConfig(env).siteOrigin, 'https://andreasimonecosta.dev');
+    assert.equal(loadConfig({ ...env, EDITOR_SITE_ORIGIN: 'https://site.test/' }).siteOrigin, 'https://site.test');
+    for (const origin of ['http://site.test', 'https://site.test/posts.json', 'https://user@site.test']) {
+      assert.throws(() => loadConfig({ ...env, EDITOR_SITE_ORIGIN: origin }), /EDITOR_SITE_ORIGIN/, origin);
+    }
   });
 });
 
