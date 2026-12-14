@@ -64,7 +64,10 @@ const nav = [
         ))}
       </nav>
       <div class="site-controls">
-        <a class="language-link" href={alternate ?? localPath(other, '/posts/')} hreflang={other} lang={other} aria-label={languageName[other]}>{other.toUpperCase()}</a>
+        <div class="language-and-login">
+          <a class="language-link" href={alternate ?? localPath(other, '/posts/')} hreflang={other} lang={other} aria-label={languageName[other]}>{other.toUpperCase()}</a>
+          <a class="login-link" href="/editor/" rel="nofollow">Login</a>
+        </div>
         <label class="theme-control" for="site-theme" hidden>
           <span aria-hidden="true">◐</span>
           <span class="visually-hidden">{labels.theme}</span>
