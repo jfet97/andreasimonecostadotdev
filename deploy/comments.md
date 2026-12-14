@@ -90,7 +90,9 @@ run while no page loads Remark42 and the site holds no comments.
    ID Remark42 v1.19 gives their GitHub account, so they own these comments when they sign in. A
    deleted account becomes `ghost`, with an ID no sign-in can take. Each thread is the article's
    canonical address, percent-encoded and with its trailing slash, which is what the widget asks
-   for. A thread whose page is not in the build stops the conversion. The report gives the number
+   for. Only issues opened by `utterances-bot` count: the comments of any other issue are left out
+   and listed under `skipped`. Two issues for one page, or a page missing from the build, stop the
+   conversion. The report gives the number
    of comments per page; `githubCounter` marks an issue whose GitHub counter still counts deleted
    comments.
 

@@ -3,7 +3,7 @@ import test from 'node:test';
 import { convert, ghost, githubUserId, serialize, threadUrl } from './utterances-to-remark42.mjs';
 
 const origin = 'https://blog.example';
-const issue = (number, title, comments) => ({ number, title, comments });
+const issue = (number, title, comments, login = 'utterances-bot') => ({ number, title, comments, user: { login } });
 const comment = (id, number, user, created_at, body = 'Hi **there**') => ({
   id, issue_url: `https://api.github.com/repos/someone/comments/issues/${number}`, user, created_at,
   body, body_html: `<p dir="auto">${body}</p>`,
@@ -53,6 +53,16 @@ test('converts comments with stable IDs, times, HTML text and Markdown source', 
     { issue: 1, url: 'https://blog.example/posts/first/', comments: 2, githubCounter: 3 },
     { issue: 2, url: 'https://blog.example/it/posts/perch%C3%A9/', comments: 1 },
   ]);
+});
+
+test('keeps only the discussions Utterances opened, one per page', () => {
+  const { records, skipped } = run(
+    [issue(1, 'posts/first/', 1), issue(2, 'posts/first', 1, 'octocat')],
+    [comment(1, 1, reader, '2021-04-20T09:05:31Z'), comment(2, 2, reader, '2021-04-21T09:05:31Z')],
+  );
+  assert.deepEqual(records.map(({ id }) => id), ['gh-1']);
+  assert.deepEqual(skipped, [{ issue: 2, comments: 1 }]);
+  assert.throws(() => run([issue(1, 'posts/first/', 0), issue(2, 'posts/first', 0)], []), /issues 1 and 2 both hold the discussion of https:\/\/blog.example\/posts\/first\//);
 });
 
 test('treats a missing author as a deleted account', () => {

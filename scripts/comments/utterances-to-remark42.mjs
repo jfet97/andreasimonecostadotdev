@@ -32,20 +32,36 @@ const author = (user) => !user || user.login === 'ghost'
 
 /*
  * Returns the backup's metadata line and comment records, oldest first, and a report to check the
- * import against. Comments of an issue whose page pageExists() does not find stop the conversion.
+ * import against. Only the issues Utterances opened hold page discussions; anyone can open other
+ * issues in the repository, so their comments are left out and reported. Two discussions for one
+ * page, or comments of a page pageExists() does not find, stop the conversion.
  */
 export function convert({ issues, comments, site, origin, pageExists }) {
-  const threads = new Map(issues.filter((issue) => !issue.pull_request)
-    .map((issue) => [issue.number, { url: threadUrl(origin, issue.title), counter: issue.comments, count: 0 }]));
+  const threads = new Map();
+  const skipped = new Map();
+  for (const issue of issues.filter((issue) => !issue.pull_request)) {
+    if (issue.user?.login !== 'utterances-bot') {
+      skipped.set(issue.number, { issue: issue.number, comments: 0 });
+      continue;
+    }
+    const url = threadUrl(origin, issue.title);
+    const twin = [...threads].find(([, thread]) => thread.url === url);
+    if (twin) throw new Error(`issues ${twin[0]} and ${issue.number} both hold the discussion of ${url}`);
+    threads.set(issue.number, { url, counter: issue.comments, count: 0 });
+  }
   const missing = new Set();
-  const records = comments.map((comment) => {
+  const records = comments.flatMap((comment) => {
     const number = Number(comment.issue_url.split('/').pop());
+    if (skipped.has(number)) {
+      skipped.get(number).comments++;
+      return [];
+    }
     const thread = threads.get(number);
     if (!thread) throw new Error(`comment ${comment.id} belongs to issue ${number}, which is not in the export`);
     if (typeof comment.body_html !== 'string') throw new Error('export the comments with the application/vnd.github.full+json media type');
     if (!pageExists(new URL(thread.url).pathname)) missing.add(thread.url);
     thread.count++;
-    return {
+    return [{
       id: `gh-${comment.id}`,
       pid: '',
       text: comment.body_html,
@@ -53,13 +69,13 @@ export function convert({ issues, comments, site, origin, pageExists }) {
       user: author(comment.user),
       locator: { site, url: thread.url },
       time: comment.created_at,
-    };
+    }];
   });
   if (missing.size) throw new Error(`no page in the site build for ${[...missing].join(', ')}`);
   records.sort((a, b) => Date.parse(a.time) - Date.parse(b.time) || a.id.localeCompare(b.id));
   const report = [...threads].filter(([, { count }]) => count > 0)
     .map(([issue, { url, count, counter }]) => ({ issue, url, comments: count, ...(counter !== count && { githubCounter: counter }) }));
-  return { meta: { version: 1, site, users: [], posts: [] }, records, report };
+  return { meta: { version: 1, site, users: [], posts: [] }, records, report, skipped: [...skipped.values()] };
 }
 
 export const serialize = ({ meta, records }) => [meta, ...records].map((line) => JSON.stringify(line)).join('\n') + '\n';
@@ -90,5 +106,5 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   });
   // the backup holds commenters' data: never overwrite a file and keep it private to its owner
   writeFileSync(values.out, serialize(result), { flag: 'wx', mode: 0o600 });
-  console.log(JSON.stringify({ site: values.site, comments: result.records.length, threads: result.report }, null, 2));
+  console.log(JSON.stringify({ site: values.site, comments: result.records.length, threads: result.report, skipped: result.skipped }, null, 2));
 }
