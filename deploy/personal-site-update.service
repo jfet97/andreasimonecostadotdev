@@ -6,7 +6,7 @@ Wants=network-online.target
 
 [Service]
 Type=oneshot
-WorkingDirectory=/home/raspfet97/homelab/personal-site
+WorkingDirectory=/opt/personal-site
 Environment=SITE_HOST=andreasimonecosta.dev
 Environment=SITE_IMAGE=ghcr.io/jfet97/andreasimonecostadotdev:latest
 ExecStart=/usr/bin/docker compose --project-name personal-site -f compose.yaml pull website
