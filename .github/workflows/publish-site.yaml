@@ -19,34 +19,16 @@ jobs:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 15
     env:
-      IMAGE: ghcr.io/jfet97/andreasimonecostadotdev
+      IMAGE: ghcr.io/jfet97/andreasimonecostadotdev-origin
       ASTRO_TELEMETRY_DISABLED: 1
+      PUBLIC_OCAML_PLAYGROUND_URL: ${{ vars.PUBLIC_OCAML_PLAYGROUND_URL }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+      - uses: ./.github/actions/build-site
         with:
-          node-version: 24
-          cache: npm
-      - run: npm ci
-      - run: npm run check
-      - run: npm run build
-        env:
-          PUBLIC_OCAML_PLAYGROUND_URL: ${{ vars.PUBLIC_OCAML_PLAYGROUND_URL }}
-      - name: Build and verify the ARM64 image
-        run: |
-          docker build --platform linux/arm64 --label "org.opencontainers.image.revision=$GITHUB_SHA" \
-            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
-            -t "$IMAGE:sha-$GITHUB_SHA" .
-          container=$(docker run --rm -d --read-only --cap-drop ALL --security-opt no-new-privileges:true \
-            --tmpfs /tmp:rw,nosuid,nodev,noexec,size=8m,mode=1777 --pids-limit 64 --memory 96m --cpus 1 \
-            -p 127.0.0.1::8080 "$IMAGE:sha-$GITHUB_SHA")
-          trap 'docker stop "$container"' EXIT
-          address=$(docker port "$container" 8080/tcp)
-          curl --fail --silent --show-error --retry 8 --retry-connrefused --retry-delay 1 "http://$address/healthz"
-          curl --fail --silent --show-error "http://$address/it/posts/" -o /dev/null
-          curl --fail --silent --show-error "http://$address/sitemap.xml" -o /dev/null
+          image: ${{ env.IMAGE }}:sha-${{ github.sha }}
       - name: Push the tested image to GHCR
         shell: bash
         env:

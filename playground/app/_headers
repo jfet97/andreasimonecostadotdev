@@ -1,5 +1,5 @@
 # Response headers for the runner origin, in the _headers format read by
-# Cloudflare Pages and Netlify. playground/dev/serve.mjs applies this same file
+# Cloudflare Pages. playground/dev/serve.mjs applies this same file
 # locally. Rules use disjoint paths on purpose: some hosts join the values of a
 # header set by several matching rules, and two CSPs on worker.js would block
 # its eval. Replace https://andreasimonecosta.dev in frame-ancestors with every
