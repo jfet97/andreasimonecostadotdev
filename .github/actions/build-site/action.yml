@@ -23,7 +23,6 @@ runs:
         SITE_IMAGE: ${{ inputs.image }}
       run: |
         docker build --platform linux/arm64 --label "org.opencontainers.image.revision=$GITHUB_SHA" \
-          --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
           -t "$SITE_IMAGE" .
         container=$(docker run --rm -d --read-only --cap-drop ALL --security-opt no-new-privileges:true \
           --tmpfs /tmp:rw,nosuid,nodev,noexec,size=8m,mode=1777 --pids-limit 64 --memory 96m --cpus 1 \

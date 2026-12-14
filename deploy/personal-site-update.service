@@ -8,7 +8,7 @@ Wants=network-online.target
 Type=oneshot
 WorkingDirectory=/opt/personal-site
 Environment=SITE_HOST=andreasimonecosta.dev
-Environment=SITE_IMAGE=ghcr.io/jfet97/andreasimonecostadotdev-origin:latest
+Environment=SITE_IMAGE=ghcr.io/jfet97/andreasimonecostadotdev-release:latest
 ExecStart=/usr/bin/docker compose --project-name personal-site -f compose.yaml pull website
 ExecStart=/usr/bin/docker compose --project-name personal-site -f compose.yaml up -d --no-build --wait --wait-timeout 75 website
 TimeoutStartSec=3min
