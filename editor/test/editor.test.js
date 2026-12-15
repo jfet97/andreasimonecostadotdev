@@ -162,16 +162,13 @@ describe('drafts', () => {
     assert.deepEqual((await readdir(folder)).filter((name) => name.endsWith('.tmp')), []);
 
     await editor.restart();
-    assert.equal((await client.fetch('/editor/api/drafts')).status, 401, 'sessions end with the process');
-    const again = editor.client();
-    await again.signIn(owner.login);
-    const listed = await again.json('/editor/api/drafts');
+    const listed = await client.json('/editor/api/drafts');
     assert.ok(listed.data.drafts.some((/** @type {{ id: string }} */ item) => item.id === draft.id));
-    assert.equal((await again.json(`/editor/api/drafts/${draft.id}`)).data.draft.fields.body, article().body);
+    assert.equal((await client.json(`/editor/api/drafts/${draft.id}`)).data.draft.fields.body, article().body);
 
-    const removed = await again.json(`/editor/api/drafts/${draft.id}`, { method: 'DELETE', body: { revision: 2 } });
+    const removed = await client.json(`/editor/api/drafts/${draft.id}`, { method: 'DELETE', body: { revision: 2 } });
     assert.equal(removed.status, 200);
-    assert.equal((await again.fetch(`/editor/api/drafts/${draft.id}`)).status, 404);
+    assert.equal((await client.fetch(`/editor/api/drafts/${draft.id}`)).status, 404);
   });
 
   test('the article file has the site frontmatter and only the post path', () => {

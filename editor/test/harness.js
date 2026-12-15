@@ -86,7 +86,8 @@ export async function startEditor(origins = {}) {
     EDITOR_GITHUB_API_URL: github.url,
     EDITOR_SITE_ORIGIN: origins.siteOrigin ?? site.url,
   };
-  const start = async () => { handler = await createEditor(loadConfig(env)); };
+  /** @param {Partial<typeof env>} [changes] other settings for this start only */
+  const start = async (changes = {}) => { handler = await createEditor(loadConfig({ ...env, ...changes })); };
   await start();
 
   return {
@@ -96,7 +97,7 @@ export async function startEditor(origins = {}) {
     github,
     site,
     folder,
-    /** a new editor process on the same data folder: drafts stay, sessions do not */
+    /** a new editor process on the same data folder: drafts and sessions stay, sign-ins in progress do not */
     restart: start,
     client: () => new Client(origin, github.url),
     async close() {

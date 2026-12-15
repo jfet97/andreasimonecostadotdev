@@ -1,4 +1,5 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { SessionFile } from './sessions.js';
 
 export const sessionCookie = '__Host-editor-session';
 export const loginCookie = '__Host-editor-login';
@@ -20,24 +21,39 @@ function same(a, b) {
  * @typedef {object} Session
  * @property {number} userId
  * @property {string} login
- * @property {string} token GitHub user access token, kept only in memory
+ * @property {string} token GitHub user access token, which leaves this process only to GitHub and encrypted to disk
  * @property {number} expiresAt
  */
 
 /**
  * GitHub App user authorization: authorization code with state and PKCE, then a check that the
- * account's immutable numeric ID is the owner's. Sessions are opaque random IDs held in memory.
+ * account's immutable numeric ID is the owner's. Sessions are opaque random IDs, which stay valid through a
+ * restart until their fixed end. A sign-in that has not finished is held only in memory.
  */
 export class Auth {
   /** @type {Map<string, { state: string, verifier: string, expiresAt: number }>} */
   #logins = new Map();
   /** @type {Map<string, Session>} */
   #sessions = new Map();
+  /** the sessions from the disk that GitHub has not confirmed yet, with the check that is running @type {WeakMap<Session, ReturnType<Auth['session']> | null>} */
+  #restored = new WeakMap();
 
   /** @param {import('./config.js').Config} config */
   constructor(config) {
     this.config = config;
     this.redirectUri = `${config.origin}/editor/auth/callback`;
+    this.file = new SessionFile(config);
+  }
+
+  /** Takes over the sessions of the last process that have not reached their end, and leaves only those on disk. */
+  async init(now = Date.now()) {
+    for (const [id, session] of await this.file.load()) {
+      // an end further away than a new session's means that the clock went back
+      if (session.expiresAt <= now || session.expiresAt > now + sessionLifetime) continue;
+      this.#sessions.set(id, session);
+      this.#restored.set(session, null);
+    }
+    await this.file.save(this.#sessions);
   }
 
   /** Starts a sign-in. The nonce goes in a cookie that ties the callback to this browser. */
@@ -90,7 +106,7 @@ export class Auth {
     const grant = await response.json().catch(() => ({}));
     if (!response.ok || typeof grant.access_token !== 'string') return { error: 'failed' };
 
-    const user = await this.#user(grant.access_token);
+    const { user } = await this.#user(grant.access_token);
     if (!user) return { error: 'failed' };
     if (user.id !== this.config.ownerId) {
       // another account: keep nothing and revoke the token it just granted
@@ -104,11 +120,13 @@ export class Auth {
     while (this.#sessions.size >= maxSessions) this.#sessions.delete(this.#sessions.keys().next().value ?? '');
     const id = token();
     this.#sessions.set(id, { userId: user.id, login: user.login, token: grant.access_token, expiresAt: now + lifetime });
+    // when this fails, the session still works until the next restart
+    await this.file.save(this.#sessions);
     console.info(`Editor sign-in for GitHub user ${user.id}.`);
     return { session: id, login: user.login };
   }
 
-  /** @param {string} accessToken @returns {Promise<{ id: number, login: string } | null>} */
+  /** @param {string} accessToken @returns {Promise<{ status: number, user: { id: number, login: string } | null }>} */
   async #user(accessToken) {
     const response = await fetch(new URL('/user', this.config.apiUrl), {
       headers: { Accept: 'application/vnd.github+json', Authorization: `Bearer ${accessToken}`, 'User-Agent': 'site-editor' },
@@ -116,7 +134,7 @@ export class Auth {
       signal: AbortSignal.timeout(15_000),
     });
     const user = await response.json().catch(() => null);
-    return response.ok && Number.isSafeInteger(user?.id) && typeof user.login === 'string' ? user : null;
+    return { status: response.status, user: response.ok && Number.isSafeInteger(user?.id) && typeof user.login === 'string' ? user : null };
   }
 
   /** @param {string} accessToken */
@@ -139,22 +157,57 @@ export class Auth {
     }
   }
 
-  /** @param {string | undefined} id @returns {Session | undefined} */
-  session(id, now = Date.now()) {
-    if (!id) return undefined;
-    const session = this.#sessions.get(id);
-    if (!session) return undefined;
-    if (session.userId !== this.config.ownerId || session.expiresAt <= now) {
-      this.#sessions.delete(id);
-      return undefined;
-    }
-    return session;
+  /** Whether a cookie names a session, also one that GitHub has not confirmed. @param {string | undefined} id */
+  has(id) {
+    return id !== undefined && this.#sessions.has(id);
   }
 
-  /** @param {string | undefined} id */
-  end(id) {
+  /**
+   * The session that a cookie names. One from the disk works only after GitHub accepted its token once in this
+   * process: it may have ended while the disk accepted no change, or come back with an old copy of the file.
+   * @param {string | undefined} id @returns {Promise<Session | null | undefined>} undefined when there is none,
+   *   and null when GitHub gave no clear answer: the next request asks again
+   */
+  async session(id, now = Date.now()) {
     const session = id ? this.#sessions.get(id) : undefined;
-    if (id) this.#sessions.delete(id);
-    return session;
+    if (!id || !session) return undefined;
+    if (session.userId !== this.config.ownerId || session.expiresAt <= now) {
+      // on disk too, or a clock that goes back could bring it back after a restart
+      await this.end(id);
+      return undefined;
+    }
+    if (!this.#restored.has(session)) return session;
+    const check = this.#restored.get(session) ?? this.#confirm(id, session);
+    this.#restored.set(session, check);
+    return check;
+  }
+
+  /** Asks GitHub about a session from the disk. @param {string} id @param {Session} session @returns {ReturnType<Auth['session']>} */
+  async #confirm(id, session) {
+    const { status, user } = await this.#user(session.token).catch(() => ({ status: 0, user: null }));
+    // it may have reached its end while GitHub answered
+    if (status === 401 || (user && user.id !== this.config.ownerId) || session.expiresAt <= Date.now()) await this.end(id);
+    else if (user) this.#restored.delete(session);
+    else this.#restored.set(session, null);
+    // signing out may have ended it meanwhile
+    if (!this.#sessions.has(id)) return undefined;
+    return user ? session : null;
+  }
+
+  /**
+   * Ends a session: at once in this process, then on disk.
+   * @param {string | undefined} id @returns {Promise<boolean>} false when a restart could bring it back
+   */
+  end(id) {
+    if (id && this.#sessions.delete(id)) return this.file.save(this.#sessions);
+    // another request may still be ending it
+    return this.file.saved;
+  }
+
+  /** Ends a session and revokes its GitHub token. @param {string | undefined} id @returns {Promise<boolean>} as for end() */
+  async signOut(id) {
+    const session = id ? this.#sessions.get(id) : undefined;
+    const [ended] = await Promise.all([this.end(id), session && this.revoke(session.token)]);
+    return ended;
   }
 }

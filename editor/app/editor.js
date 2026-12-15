@@ -26,6 +26,9 @@ const lines = /** @type {const} */ (['title', 'description', 'slug', 'date', 'tr
  */
 const state = { draft: null, view: 0, dirty: false, saving: null, previewStale: true };
 
+/** why the end of the session may not last, when the editor said so: a reload would hide it */
+let endWarning = '';
+
 class ApiError extends Error {
   /** @param {number} status @param {any} data */
   constructor(status, data) {
@@ -44,6 +47,7 @@ async function api(path, { method = 'GET', body } = {}) {
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   const data = await response.json().catch(() => ({}));
+  if (data.sessionEnded) endWarning = data.error;
   if (!response.ok) throw new ApiError(response.status, data);
   return data;
 }
@@ -71,6 +75,7 @@ function report(error, action) {
 /** The session ended. Unsaved text stays in the form until a new sign-in lets it save. */
 function sessionEnded() {
   if (!state.dirty && !state.saving) {
+    if (endWarning) return showError(endWarning, { label: 'Open the sign-in page', run: () => location.assign('/editor/') });
     // nothing to lose: the reload shows the sign-in page
     location.reload();
     return;
@@ -678,8 +683,14 @@ element('site-link').addEventListener('click', async (event) => {
 
 element('sign-out').addEventListener('click', async () => {
   if (!(await leaveDraft())) return;
-  await api('/auth/logout', { method: 'POST' }).catch(() => {});
-  location.assign('/editor/');
+  const signInPage = () => location.assign('/editor/');
+  try {
+    await api('/auth/logout', { method: 'POST' });
+  } catch (error) {
+    // the editor could not make the sign-out last, or did not answer
+    if (error instanceof ApiError && error.status >= 500) return report(error, { label: 'Open the sign-in page', run: signInPage });
+  }
+  signInPage();
 });
 
 api('/api/session').then(({ login }) => {

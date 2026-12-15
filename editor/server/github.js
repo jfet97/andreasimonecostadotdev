@@ -495,7 +495,8 @@ export class Publisher {
    * For the drafts list: records which submitted pull requests merged or closed since the editor last looked,
    * as auto-merge does after the owner left. It asks only about drafts with an open submission, ten at a time,
    * and stops after three seconds, also when a draft is in use. A draft that GitHub gives no valid answer for
-   * keeps its recorded state, and opening it shows the reason.
+   * keeps its recorded state, and opening it shows the reason. Only a refused token fails at once, because it
+   * ends the session.
    * @param {string} token
    */
   async refreshSubmitted(token) {
@@ -505,9 +506,11 @@ export class Publisher {
     const github = this.client(token, deadline);
     const refresh = async () => {
       while (submitted.length && !deadline.aborted) {
-        await Promise.allSettled(submitted.splice(0, 10).map(({ id }) => this.store.lock(id, async () => {
+        await Promise.all(submitted.splice(0, 10).map(({ id }) => this.store.lock(id, async () => {
           const draft = await this.store.get(id);
           if (draft) await this.#refresh(github, draft);
+        }).catch((error) => {
+          if (error instanceof GitHubError && error.status === 401) throw error;
         })));
       }
     };

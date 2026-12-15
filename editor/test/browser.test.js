@@ -76,8 +76,8 @@ test('when the session ends, the text stays until a new sign-in saves it', async
   const { context, page } = await signedIn();
   const id = await newDraft(page, 'Long session', 'Before.');
   await page.evaluate(() => { /** @type {any} */ (window).sameDocument = true; });
-  // a new editor process forgets every session
-  await editor.restart();
+  // the owner signs out in another tab
+  await page.evaluate(() => fetch('/editor/auth/logout', { method: 'POST' }));
   await page.locator('#body').fill('Written after the session ended.');
   await page.locator('#error-text', { hasText: 'session ended' }).waitFor();
   assert.equal(await page.evaluate(() => /** @type {any} */ (window).sameDocument), true, 'the page did not reload');
@@ -89,6 +89,31 @@ test('when the session ends, the text stays until a new sign-in saves it', async
   await page.locator('#error-action', { hasText: 'Save now' }).click();
   await page.locator('#save-state', { hasText: 'Saved privately' }).waitFor();
   assert.equal((await stored(page, id)).fields.body, 'Written after the session ended.');
+  await context.close();
+});
+
+test('a sign-out that may not last says so before it leaves the page', async () => {
+  const { context, page } = await signedIn();
+  await page.route('**/editor/auth/logout', (route) => route.fulfill({ status: 500, json: { error: 'The saved session is still there.' } }));
+  await page.locator('#sign-out').click();
+  await page.locator('#error-text', { hasText: 'The saved session is still there.' }).waitFor();
+  await context.clearCookies();
+  await page.locator('#error-action', { hasText: 'Open the sign-in page' }).click();
+  await page.getByText('Sign in with GitHub').waitFor();
+  await context.close();
+});
+
+test('when the end of a session may not last, the page keeps the reason instead of a reload', async () => {
+  const { context, page } = await signedIn();
+  await page.evaluate(() => { /** @type {any} */ (window).sameDocument = true; });
+  await page.route('**/editor/api/drafts', (route) => route.fulfill({ status: 500, json: { error: 'The saved session is still there.', sessionEnded: true } }));
+  const next = page.waitForResponse('**/editor/api/published');
+  await page.route('**/editor/api/published', (route) => route.fulfill({ status: 401, json: { error: 'Sign in to use the editor.' } }));
+  await page.evaluate(() => { location.hash = '#/drafts/0000000000000000'; location.hash = '#/'; });
+  await next;
+  await page.locator('#error-action', { hasText: 'Open the sign-in page' }).waitFor();
+  assert.equal(await page.locator('#error-text').textContent(), 'The saved session is still there.');
+  assert.equal(await page.evaluate(() => /** @type {any} */ (window).sameDocument), true, 'the page did not reload');
   await context.close();
 });
 
