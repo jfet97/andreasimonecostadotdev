@@ -296,7 +296,7 @@ export async function startGitHub({ clientId, clientSecret, repository, users })
     beforeRequest: undefined,
     /** @type {((method: string, path: string, query: URLSearchParams) => void) | undefined} runs after a repository answer */
     afterRequest: undefined,
-    revoked, writes, refs, pulls, checks, blobs, commits, trees, existing,
+    tokens, revoked, writes, refs, pulls, checks, blobs, commits, trees, existing,
     /** @param {string} branch @param {string} path */
     file(branch, path) {
       const id = trees.get(commits.get(refs.get(branch) ?? '')?.tree ?? '')?.get(path);

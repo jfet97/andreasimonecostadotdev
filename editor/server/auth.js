@@ -35,6 +35,8 @@ export class Auth {
   #logins = new Map();
   /** @type {Map<string, Session>} */
   #sessions = new Map();
+  /** the sessions from the disk that GitHub has not confirmed yet, with the check that is running @type {WeakMap<Session, ReturnType<Auth['session']> | null>} */
+  #restored = new WeakMap();
 
   /** @param {import('./config.js').Config} config */
   constructor(config) {
@@ -47,7 +49,9 @@ export class Auth {
   async init(now = Date.now()) {
     for (const [id, session] of await this.file.load()) {
       // an end further away than a new session's means that the clock went back
-      if (session.expiresAt > now && session.expiresAt <= now + sessionLifetime) this.#sessions.set(id, session);
+      if (session.expiresAt <= now || session.expiresAt > now + sessionLifetime) continue;
+      this.#sessions.set(id, session);
+      this.#restored.set(session, null);
     }
     await this.file.save(this.#sessions);
   }
@@ -102,7 +106,7 @@ export class Auth {
     const grant = await response.json().catch(() => ({}));
     if (!response.ok || typeof grant.access_token !== 'string') return { error: 'failed' };
 
-    const user = await this.#user(grant.access_token);
+    const { user } = await this.#user(grant.access_token);
     if (!user) return { error: 'failed' };
     if (user.id !== this.config.ownerId) {
       // another account: keep nothing and revoke the token it just granted
@@ -122,7 +126,7 @@ export class Auth {
     return { session: id, login: user.login };
   }
 
-  /** @param {string} accessToken @returns {Promise<{ id: number, login: string } | null>} */
+  /** @param {string} accessToken @returns {Promise<{ status: number, user: { id: number, login: string } | null }>} */
   async #user(accessToken) {
     const response = await fetch(new URL('/user', this.config.apiUrl), {
       headers: { Accept: 'application/vnd.github+json', Authorization: `Bearer ${accessToken}`, 'User-Agent': 'site-editor' },
@@ -130,7 +134,7 @@ export class Auth {
       signal: AbortSignal.timeout(15_000),
     });
     const user = await response.json().catch(() => null);
-    return response.ok && Number.isSafeInteger(user?.id) && typeof user.login === 'string' ? user : null;
+    return { status: response.status, user: response.ok && Number.isSafeInteger(user?.id) && typeof user.login === 'string' ? user : null };
   }
 
   /** @param {string} accessToken */
@@ -153,16 +157,35 @@ export class Auth {
     }
   }
 
-  /** @param {string | undefined} id @returns {Session | undefined} */
-  session(id, now = Date.now()) {
-    if (!id) return undefined;
-    const session = this.#sessions.get(id);
-    if (!session) return undefined;
+  /**
+   * The session that a cookie names. One from the disk works only after GitHub accepted its token once in this
+   * process: it may have ended while the disk accepted no change, or come back with an old copy of the file.
+   * @param {string | undefined} id @returns {Promise<Session | null | undefined>} undefined when there is none,
+   *   and null when GitHub gave no clear answer: the next request asks again
+   */
+  async session(id, now = Date.now()) {
+    const session = id ? this.#sessions.get(id) : undefined;
+    if (!id || !session) return undefined;
     if (session.userId !== this.config.ownerId || session.expiresAt <= now) {
-      this.#sessions.delete(id);
+      // on disk too, or a clock that goes back could bring it back after a restart
+      await this.end(id);
       return undefined;
     }
-    return session;
+    if (!this.#restored.has(session)) return session;
+    const check = this.#restored.get(session) ?? this.#confirm(id, session);
+    this.#restored.set(session, check);
+    return check;
+  }
+
+  /** Asks GitHub about a session from the disk. @param {string} id @param {Session} session @returns {ReturnType<Auth['session']>} */
+  async #confirm(id, session) {
+    const { status, user } = await this.#user(session.token).catch(() => ({ status: 0, user: null }));
+    if (status === 401 || (user && user.id !== this.config.ownerId)) await this.end(id);
+    else if (user) this.#restored.delete(session);
+    else this.#restored.set(session, null);
+    // signing out may have ended it meanwhile
+    if (!this.#sessions.has(id)) return undefined;
+    return user ? session : null;
   }
 
   /**

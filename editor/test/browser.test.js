@@ -103,6 +103,20 @@ test('a sign-out that may not last says so before it leaves the page', async () 
   await context.close();
 });
 
+test('when the end of a session may not last, the page keeps the reason instead of a reload', async () => {
+  const { context, page } = await signedIn();
+  await page.evaluate(() => { /** @type {any} */ (window).sameDocument = true; });
+  await page.route('**/editor/api/drafts', (route) => route.fulfill({ status: 500, json: { error: 'The saved session is still there.', sessionEnded: true } }));
+  const next = page.waitForResponse('**/editor/api/published');
+  await page.route('**/editor/api/published', (route) => route.fulfill({ status: 401, json: { error: 'Sign in to use the editor.' } }));
+  await page.evaluate(() => { location.hash = '#/drafts/0000000000000000'; location.hash = '#/'; });
+  await next;
+  await page.locator('#error-action', { hasText: 'Open the sign-in page' }).waitFor();
+  assert.equal(await page.locator('#error-text').textContent(), 'The saved session is still there.');
+  assert.equal(await page.evaluate(() => /** @type {any} */ (window).sameDocument), true, 'the page did not reload');
+  await context.close();
+});
+
 test('a late publish result does not move the editor to another draft', async () => {
   const { context, page } = await signedIn();
   const second = await newDraft(page, 'Second draft', 'Text of the second draft.');

@@ -1,5 +1,5 @@
 import { createCipheriv, createDecipheriv, hkdfSync, randomBytes } from 'node:crypto';
-import { open, readFile, rename, rm } from 'node:fs/promises';
+import { open, readFile, rename, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 
 /** @typedef {import('./auth.js').Session} Session */
@@ -50,12 +50,18 @@ export class SessionFile {
   save(sessions) {
     this.saved = this.saved.then(async () => {
       try {
-        await (sessions.size ? this.#write(JSON.stringify([...sessions])) : this.#remove());
+        // a crash may have left it
+        await this.#delete(this.temporary);
+        if (sessions.size) await this.#write(JSON.stringify([...sessions]));
+        else await this.#delete(this.path);
+        await this.#syncFolder();
         return true;
       } catch (error) {
         // only the code: nothing about the sessions goes to the log
         console.error(`The editor sessions could not be saved (${/** @type {NodeJS.ErrnoException} */ (error).code}).`);
-        return this.#remove().then(() => true, () => false);
+        // the temporary file is never read, so only the other one could bring a session back
+        await this.#delete(this.temporary).catch(() => {});
+        return this.#delete(this.path).then(() => this.#syncFolder()).then(() => true, () => false);
       }
     });
     return this.saved;
@@ -66,7 +72,8 @@ export class SessionFile {
     const nonce = randomBytes(nonceLength);
     const encrypt = createCipheriv(cipher, this.#key, nonce, { authTagLength });
     const body = Buffer.concat([encrypt.update(text, 'utf8'), encrypt.final()]);
-    const file = await open(this.temporary, 'w', 0o600);
+    // always a new file: never one with other permissions, or a link to another file
+    const file = await open(this.temporary, 'wx', 0o600);
     try {
       await file.writeFile(Buffer.concat([nonce, encrypt.getAuthTag(), body]));
       await file.sync();
@@ -74,12 +81,11 @@ export class SessionFile {
       await file.close();
     }
     await rename(this.temporary, this.path);
-    await this.#syncFolder();
   }
 
-  async #remove() {
-    for (const path of [this.path, this.temporary]) await rm(path, { recursive: true, force: true });
-    await this.#syncFolder();
+  /** Deletes one file, if it is there. A folder in its place is not the editor's: it stays, and this fails. @param {string} path */
+  async #delete(path) {
+    await unlink(path).catch((error) => { if (error.code !== 'ENOENT') throw error; });
   }
 
   /** Makes a rename or a removal last through a power loss. */

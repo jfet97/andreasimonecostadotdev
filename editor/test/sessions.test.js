@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { chmod, copyFile, mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { chmod, copyFile, lstat, mkdir, open, readdir, readFile, stat, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterEach, beforeEach, mock, test } from 'node:test';
 import { article, legacy, other, owner, startEditor } from './harness.js';
@@ -14,6 +14,11 @@ let file = '';
 /** @type {string[]} */
 let issued = [];
 let log = '';
+/** the session that each browser got: the editor deletes its cookie when the session ended */
+/** @type {WeakMap<import('./harness.js').Client, string>} */
+const sessions = new WeakMap();
+const { fetch } = globalThis;
+const asRoot = process.getuid?.() === 0 && 'root ignores file modes';
 
 beforeEach(async () => {
   issued = [];
@@ -25,6 +30,7 @@ beforeEach(async () => {
   file = join(editor.folder, 'data', 'sessions');
 });
 afterEach(async () => {
+  globalThis.fetch = fetch;
   mock.reset();
   await editor.close();
   for (const secret of [...issued, ...editor.github.revoked, 'test-client-secret']) assert.ok(!log.includes(secret), 'the log has no session, token or secret');
@@ -33,19 +39,28 @@ afterEach(async () => {
 async function signIn() {
   const client = editor.client();
   assert.equal((await client.signIn(owner.login)).status, 200);
-  issued.push(/** @type {string} */ (client.jar.get(cookieName)));
+  const id = /** @type {string} */ (client.jar.get(cookieName));
+  issued.push(id);
+  sessions.set(client, id);
   return client;
 }
 
-/** A copy of a browser's session cookie, which signing out in that browser does not delete. @param {import('./harness.js').Client} client */
+/** Another browser with a copy of the session cookie that this one got, also after this one lost it. @param {import('./harness.js').Client} client */
 function copied(client) {
   const copy = editor.client();
-  copy.jar.set(cookieName, /** @type {string} */ (client.jar.get(cookieName)));
+  const id = /** @type {string} */ (sessions.get(client));
+  copy.jar.set(cookieName, id);
+  sessions.set(copy, id);
   return copy;
 }
 
-/** @param {import('./harness.js').Client} client */
-const works = async (client) => (await client.fetch('/editor/api/session')).status === 200;
+/** Whether the session still works for someone who kept its cookie. @param {import('./harness.js').Client} client */
+const works = async (client) => (await copied(client).fetch('/editor/api/session')).status === 200;
+const refusal = () => new Response('{"message":"Bad credentials"}', { status: 401 });
+/** Answers some requests to GitHub itself. @param {(url: string, options?: RequestInit) => Promise<Response> | Response | undefined} answer */
+function intercept(answer) {
+  globalThis.fetch = async (url, options) => answer(String(url), options) ?? fetch(url, options);
+}
 /** @param {import('./harness.js').Client} client */
 const signOut = (client) => client.fetch('/editor/auth/logout', { method: 'POST' });
 const exists = (/** @type {string} */ path) => stat(path).then(() => true, () => false);
@@ -105,17 +120,142 @@ test('only the owner gets a session on disk, and a token that GitHub rejects end
   assert.equal(await exists(file), false);
 
   const client = await signIn();
-  const copy = copied(client);
-  const { fetch } = globalThis;
-  globalThis.fetch = async (url, options) => (String(url).includes('/repos/') ? new Response('{"message":"Bad credentials"}', { status: 401 }) : fetch(url, options));
-  try {
-    assert.equal((await client.fetch('/editor/api/published/edit', { method: 'POST', body: { source: legacy.en } })).status, 401);
-  } finally {
-    globalThis.fetch = fetch;
-  }
-  assert.equal(await works(copy), false);
+  // a sign-in that has started in another tab goes on
+  client.jar.set('__Host-editor-login', 'pending');
+  intercept((url) => (url.includes('/repos/') ? refusal() : undefined));
+  assert.equal((await client.fetch('/editor/api/published/edit', { method: 'POST', body: { source: legacy.en } })).status, 401);
+  assert.deepEqual([...client.jar.keys()], ['__Host-editor-login'], 'the browser forgets only the session');
+  globalThis.fetch = fetch;
+  assert.equal(await works(client), false);
+  assert.equal(await exists(file), false);
   await editor.restart();
-  assert.equal(await works(copy), false);
+  assert.equal(await works(client), false);
+});
+
+test('a token that GitHub rejects opens no draft after a restart, also when the disk accepts no change', { skip: asRoot }, async () => {
+  const client = await signIn();
+  const { draft } = (await client.json('/editor/api/drafts', { method: 'POST' })).data;
+  const folder = join(editor.folder, 'data');
+  await chmod(folder, 0o500);
+  try {
+    editor.github.tokens.clear();
+    const rejected = await client.json('/editor/api/published/edit', { method: 'POST', body: { source: legacy.en } });
+    assert.equal(rejected.status, 500);
+    assert.equal(rejected.data.sessionEnded, true);
+    assert.match(rejected.data.error, /GitHub access ended.*could not delete the saved session/);
+    assert.equal(client.jar.has(cookieName), false);
+    assert.equal(await works(client), false);
+
+    await editor.restart();
+    assert.equal(await exists(file), true, 'the old file is still there');
+    for (const path of [`/editor/api/drafts/${draft.id}`, `/editor/preview/drafts/${draft.id}`, '/editor/api/drafts', '/editor/api/session']) {
+      const copy = copied(client);
+      assert.equal((await copy.fetch(path)).status, 401, path);
+      assert.equal(copy.jar.has(cookieName), false, path);
+    }
+  } finally {
+    await chmod(folder, 0o700);
+  }
+});
+
+test('after a restart, GitHub must confirm a session once before it opens anything', async () => {
+  const client = await signIn();
+  const { draft } = (await client.json('/editor/api/drafts', { method: 'POST' })).data;
+  await editor.restart();
+  let asked = 0;
+  /** @type {() => Promise<Response> | Response | undefined} */
+  let answer = () => undefined;
+  intercept((url) => {
+    if (!url.endsWith('/user')) return undefined;
+    asked += 1;
+    return answer();
+  });
+  const hint = async () => (await (await copied(client).fetch('/editor/api/session-hint', { site: 'same-site', headers: { Origin: editor.site.url } })).json()).signedIn;
+
+  // no clear answer: nothing opens, and the session stays for the next try
+  for (const unclear of [() => Promise.reject(new TypeError('fetch failed')), () => new Response('{}', { status: 500 }), () => new Response('{}', { status: 403 })]) {
+    answer = unclear;
+    for (const path of ['/editor/', '/editor/api/session', `/editor/api/drafts/${draft.id}`]) {
+      const response = await client.fetch(path);
+      assert.equal(response.status, 503, path);
+      assert.match(await response.text(), /GitHub has not confirmed your session/);
+    }
+    assert.equal(await hint(), false);
+    assert.equal(client.jar.has(cookieName), true);
+  }
+
+  // requests at the same time share one question, and later ones ask nothing
+  answer = () => undefined;
+  asked = 0;
+  assert.deepEqual(await Promise.all([works(client), works(client), hint()]), [true, true, true]);
+  assert.equal((await client.fetch(`/editor/api/drafts/${draft.id}`)).status, 200);
+  assert.equal(asked, 1);
+
+  // signing out works without GitHub's answer, and wins over one that comes later
+  for (const late of [false, true]) {
+    const next = await signIn();
+    await editor.restart();
+    /** @type {PromiseWithResolvers<void>} */
+    const started = Promise.withResolvers();
+    /** @type {PromiseWithResolvers<void>} */
+    const release = Promise.withResolvers();
+    answer = () => {
+      started.resolve();
+      return late ? release.promise.then(() => Response.json({ id: owner.id, login: owner.login })) : Promise.reject(new TypeError('fetch failed'));
+    };
+    const during = works(next);
+    await started.promise;
+    const out = signOut(next);
+    release.resolve();
+    assert.equal((await out).status, 200);
+    await during;
+    answer = () => undefined;
+    assert.equal(await works(next), false);
+    await editor.restart();
+    assert.equal(await works(next), false);
+  }
+
+  // the token of another account, which a sign-in would refuse
+  await editor.restart();
+  answer = () => Response.json({ id: other.id, login: other.login });
+  assert.equal(await works(client), false);
+  assert.equal(await exists(file), false);
+});
+
+test('the drafts list ends a session whose token GitHub rejects, without waiting for its other answers', async () => {
+  const client = await signIn();
+  const numbers = [];
+  for (const slug of ['first', 'second']) {
+    const { draft } = (await client.json('/editor/api/drafts', { method: 'POST' })).data;
+    const saved = await client.json(`/editor/api/drafts/${draft.id}`, { method: 'PUT', body: { revision: draft.revision, fields: article({ title: slug, slug }) } });
+    numbers.push((await client.json(`/editor/api/drafts/${draft.id}/publish`, { method: 'POST', body: { revision: saved.data.draft.revision } })).data.pull.number);
+  }
+  // any other refusal keeps the session and the last recorded states
+  for (const status of [403, 404, 500]) {
+    intercept((url) => (url.includes('/pulls/') ? new Response('{}', { status }) : undefined));
+    const listed = await client.json('/editor/api/drafts');
+    assert.equal(listed.status, 200);
+    assert.deepEqual(listed.data.drafts.map((/** @type {any} */ { submission }) => submission.state), ['open', 'open']);
+  }
+
+  for (const refused of numbers) {
+    const browser = await signIn();
+    intercept((url, options) => {
+      if (url.endsWith(`/pulls/${refused}`)) return refusal();
+      if (!url.includes('/pulls/')) return undefined;
+      // no answer until the list gives up
+      return new Promise((_resolve, reject) => options?.signal?.addEventListener('abort', () => reject(options.signal?.reason)));
+    });
+    const start = Date.now();
+    assert.equal((await browser.fetch('/editor/api/drafts')).status, 401);
+    assert.ok(Date.now() - start < 2_000, 'it does not wait for the time limit');
+    assert.equal(browser.jar.has(cookieName), false);
+    globalThis.fetch = fetch;
+    assert.equal(await works(browser), false);
+    await editor.restart();
+    assert.equal(await works(browser), false);
+    assert.equal(await works(client), true, 'another sign-in has its own token');
+  }
 });
 
 test('a session ends at its first fixed time: neither its use nor a restart extends it', async (t) => {
@@ -140,6 +280,28 @@ test('a session ends at its first fixed time: neither its use nor a restart exte
   t.mock.timers.setTime(start);
   await editor.restart();
   assert.equal(await works(later), false);
+});
+
+test('a session that was rejected as expired does not come back when the clock goes back', async (t) => {
+  const start = Date.now();
+  const hour = 60 * 60_000;
+  t.mock.timers.enable({ apis: ['Date'], now: start });
+  const client = await signIn();
+  t.mock.timers.setTime(start + hour);
+  const later = await signIn();
+  t.mock.timers.setTime(start + 8 * hour);
+  assert.equal((await client.fetch('/editor/')).status, 200);
+  assert.equal(client.jar.has(cookieName), false, 'the sign-in page deletes the cookie');
+  // one write ends it: each write has a new nonce
+  const saved = await readFile(file);
+  for (let count = 0; count < 3; count += 1) assert.equal(await works(client), false);
+  assert.equal(await works(later), true);
+  assert.deepEqual(await readFile(file), saved);
+
+  t.mock.timers.setTime(start + 2 * hour);
+  assert.equal(await works(client), false);
+  await editor.restart();
+  assert.deepEqual([await works(client), await works(later)], [false, true]);
 });
 
 test('another secret, App, owner, origin or GitHub ends every session, also after the change is undone', async () => {
@@ -221,18 +383,55 @@ test('sign-ins and sign-outs at the same time all reach the disk', async () => {
 test('when the new file cannot be written, the old one is deleted, so a sign-out still lasts', async () => {
   const [client, remaining] = [await signIn(), await signIn()];
   const copy = copied(client);
-  // a folder in the way of the new file
+  // a folder in the way of the new file, which is not the editor's to delete
   await mkdir(`${file}.tmp`);
+  await writeFile(join(`${file}.tmp`, 'other'), 'Not from the editor.');
   assert.equal((await signOut(client)).status, 200);
   assert.equal(await exists(file), false);
   assert.equal(await works(remaining), true, 'this process still knows it');
   await editor.restart();
   assert.equal(await works(copy), false);
   assert.equal(await works(remaining), false, 'a restart signs out rather than trust an old file');
-  assert.match(log, /could not be saved \(EISDIR\)/);
+  assert.match(log, /could not be saved \((EPERM|EISDIR)\)/);
+  assert.equal(await readFile(join(`${file}.tmp`, 'other'), 'utf8'), 'Not from the editor.');
 });
 
-test('when the disk accepts no change, a sign-out says so, and the next sign-in repairs it', { skip: process.getuid?.() === 0 && 'root ignores file modes' }, async () => {
+test('a folder in the place of the saved file stays, and a sign-out reports it', async () => {
+  await mkdir(file);
+  await writeFile(join(file, 'other'), 'Not from the editor.');
+  await editor.restart();
+  const client = await signIn();
+  assert.deepEqual((await readdir(join(editor.folder, 'data'))).sort(), ['drafts', 'sessions'], 'no temporary file is left');
+  assert.equal(await works(client), true);
+  assert.equal((await signOut(client)).status, 500);
+  assert.equal(await works(client), false);
+  assert.match(log, /could not be saved \((EPERM|EISDIR)\)/);
+  assert.equal(await readFile(join(file, 'other'), 'utf8'), 'Not from the editor.');
+});
+
+test('the sessions never go into a file that was already there', async () => {
+  // readable by others, and open in another process
+  await writeFile(`${file}.tmp`, 'Old.');
+  await chmod(`${file}.tmp`, 0o644);
+  const reader = await open(`${file}.tmp`, 'r');
+  await signIn();
+  assert.equal(await reader.readFile('utf8'), 'Old.');
+  await reader.close();
+  assert.equal((await stat(file)).mode & 0o777, 0o600);
+
+  // a link to another file
+  const target = join(editor.folder, 'target');
+  await writeFile(target, 'Not from the editor.');
+  await symlink(target, `${file}.tmp`);
+  const client = await signIn();
+  assert.equal(await readFile(target, 'utf8'), 'Not from the editor.');
+  assert.equal((await lstat(file)).isFile(), true);
+  await editor.restart();
+  assert.equal(await works(client), true);
+  assert.equal(await exists(`${file}.tmp`), false);
+});
+
+test('when the disk accepts no change, a sign-out says so, and the next sign-in repairs it', { skip: asRoot }, async () => {
   const client = await signIn();
   const copy = copied(client);
   const folder = join(editor.folder, 'data');

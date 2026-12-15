@@ -49,12 +49,20 @@ them changes, or the file is damaged, everyone must sign in again, and the
 editor deletes the file. Someone who can read both the volume and the secret
 file can read the sessions.
 
-Signing out, or a token that GitHub refuses, ends the session at once, and the
-editor answers only after the file on disk no longer has it. If the new file
-cannot be written, the editor deletes the old one, so a restart signs everyone
-out. If that fails too, the editor says that the sign-out may not last. A
-sign-in that has not finished is held only in memory, so it must start again
-after a restart.
+Signing out, the fixed end, or a token that GitHub refuses ends a session at
+once, also in the file on disk. If the new file cannot be written, the editor
+deletes the old one, so a restart signs everyone out. If that fails too, signing
+out, or the request whose token GitHub refused, answers with an error that says
+so. The editor deletes only its own files: a folder in the place of one stays,
+and the log reports the failed save.
+
+After a restart, a saved session opens nothing, not even a draft, until GitHub
+has accepted its token once. When GitHub does not answer, the editor says so and
+asks again at the next request. An old file that stayed on the disk is therefore
+useless once GitHub refuses the token. Signing out asks GitHub to revoke it, but
+does not check that this worked: if it did not, the token stays valid until it
+expires. A sign-in that has not finished is held only in memory, so it must
+start again after a restart.
 
 **Drafts.** Each draft is a JSON file in `EDITOR_DATA_DIR` (folder mode 0700,
 file mode 0600). Saves carry a revision number, so two tabs cannot overwrite
@@ -255,11 +263,11 @@ volume and start the editor. To remove access at once, suspend or delete the
 App, and sign every browser out.
 
 The container is read-only, runs as uid 1000 without capabilities, and has no
-Docker socket. Drafts live in the `drafts` folder of the `drafts` volume; back up
-that folder if drafts matter before publication. Leave the `sessions` file out of
-backups: an old copy could bring back a session that was signed out, until its
-eight hours end. Signing out revokes its GitHub token, so such a session could
-read and change drafts but not publish.
+Docker socket. Drafts live in the `drafts` folder of the `drafts` volume; back
+up that folder if drafts matter before publication. Leave the `sessions` file
+out of backups and volume snapshots. An old copy brings back a session that was
+signed out, with its access to drafts and to publishing, if GitHub did not
+revoke the token and the session's eight hours have not ended.
 
 ## Configuration
 

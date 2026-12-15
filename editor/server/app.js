@@ -114,8 +114,10 @@ const outcomes = {
   failed: [502, 'GitHub did not complete the sign-in. Try again.'],
 };
 
-const keptSession = 'You are signed out, but the editor could not delete the saved session from its disk. After a restart, a copy of this browser\'s cookie '
-  + 'could work again. Check the disk, then sign in and sign out again.';
+const keptSession = 'You are signed out, but the editor could not delete the saved session from its disk. If GitHub did not revoke its access either, '
+  + 'a copy of this browser\'s cookie could work again after a restart. Check the disk, then sign in and sign out again.';
+const keptAccess = 'GitHub access ended, so you are signed out, but the editor could not delete the saved session from its disk. Check the disk, then sign in again.';
+const unconfirmed = 'The editor restarted, and GitHub has not confirmed your session since then. Try again in a moment, or sign in again.';
 
 /** @param {import('./drafts.js').Draft} draft */
 const summary = (draft) => ({
@@ -146,7 +148,8 @@ export async function createEditor(config) {
   });
   const host = new URL(config.origin).host;
   const editorPage = shell.replace('{{site}}', escapeHtml(config.siteOrigin));
-  const endSession = [cookie(sessionCookie, '', { maxAge: 0, sameSite: 'Strict' }), cookie(loginCookie, '', { maxAge: 0, sameSite: 'Lax' })];
+  const forgetSession = cookie(sessionCookie, '', { maxAge: 0, sameSite: 'Strict' });
+  const endSession = [forgetSession, cookie(loginCookie, '', { maxAge: 0, sameSite: 'Lax' })];
 
   /**
    * A page of the public site to return to after signing out: a path on the configured site origin, or
@@ -184,12 +187,15 @@ export async function createEditor(config) {
     if (method !== 'GET' && req.headers.origin !== config.origin) throw new HttpError(403, 'Cross-origin request refused.');
 
     const jar = cookies(req);
-    const session = auth.session(jar.get(sessionCookie));
+    const session = await auth.session(jar.get(sessionCookie));
+    // the cookie of a session that ended; not the sign-in cookie, which another tab may be using
+    const ended = session === undefined && jar.has(sessionCookie) ? [forgetSession] : [];
 
     if ((path === '/' || path === '/editor') && method === 'GET') return send(res, 308, { Location: '/editor/' });
     if (path === '/editor/' && method === 'GET') {
       if (session) return send(res, 200, { 'Content-Type': 'text/html; charset=utf-8', 'Content-Security-Policy': documentCsp() }, editorPage);
-      return sendSignIn(res, 200, "Sign in with the site owner's GitHub account to write and publish articles.");
+      if (session === null) return sendSignIn(res, 503, unconfirmed);
+      return sendSignIn(res, 200, "Sign in with the site owner's GitHub account to write and publish articles.", ended);
     }
     if (path === '/editor/auth/login' && method === 'GET') {
       if (session) return send(res, 303, { Location: '/editor/' });
@@ -221,7 +227,7 @@ export async function createEditor(config) {
         'Content-Security-Policy': documentCsp(signInStyleHash).replace("form-action 'self'", `form-action 'self' ${config.siteOrigin}`),
         // under no-referrer, browsers send the form with Origin: null; this keeps the editor's origin and tells the site nothing
         'Referrer-Policy': 'same-origin',
-      }, signOutPage(Boolean(session), sitePage(url.searchParams.get('return')), config.siteOrigin));
+      }, signOutPage(session !== undefined, sitePage(url.searchParams.get('return')), config.siteOrigin));
     }
     if (path === '/editor/auth/signout' && method === 'POST') {
       const page = sitePage((await readForm(req)).get('return'));
@@ -229,13 +235,15 @@ export async function createEditor(config) {
       return send(res, 303, { Location: `${config.siteOrigin}${page}`, 'Set-Cookie': endSession });
     }
 
-    if (!session) throw new HttpError(401, 'Sign in to use the editor.');
+    if (session === undefined) return sendJson(res, 401, { error: 'Sign in to use the editor.' }, { 'Set-Cookie': ended });
 
     if (path === '/editor/auth/logout' && method === 'POST') {
-      const ended = await auth.signOut(jar.get(sessionCookie));
+      const lasts = await auth.signOut(jar.get(sessionCookie));
       // only the editor's own cookies: other sites under the same domain keep theirs
-      return sendJson(res, ended ? 200 : 500, ended ? { ok: true } : { error: keptSession }, { 'Set-Cookie': endSession });
+      return sendJson(res, lasts ? 200 : 500, lasts ? { ok: true } : { error: keptSession }, { 'Set-Cookie': endSession });
     }
+
+    if (!session) throw new HttpError(503, unconfirmed);
 
     const asset = /^\/editor\/assets\/([\w.-]+)$/.exec(path);
     if (asset && method === 'GET') {
@@ -311,10 +319,10 @@ export async function createEditor(config) {
   /**
    * Tells the public site's header whether the owner is signed in, and nothing else. Only the site's exact
    * origin may read the answer, from a script's credentialed simple GET; any other origin, method or kind
-   * of request is refused without CORS headers. It changes nothing.
+   * of request is refused without CORS headers. It changes no cookie and no draft.
    * @param {Request} req @param {Response} res @param {string} method
    */
-  function sendSessionHint(req, res, method) {
+  async function sendSessionHint(req, res, method) {
     const vary = { Vary: 'Origin, Cookie, Sec-Fetch-Site, Sec-Fetch-Mode, Sec-Fetch-Dest' };
     if (method !== 'GET') return sendJson(res, 405, { error: 'Use GET.' }, { ...vary, Allow: 'GET' });
     // what a browser reports for a script's fetch from a page of another origin on the same site
@@ -323,7 +331,7 @@ export async function createEditor(config) {
       || !fetchedBy('sec-fetch-dest', 'empty')) {
       return sendJson(res, 403, { error: 'Request refused.' }, vary);
     }
-    const signedIn = Boolean(auth.session(cookies(req).get(sessionCookie)));
+    const signedIn = Boolean(await auth.session(cookies(req).get(sessionCookie)));
     sendJson(res, 200, { signedIn }, { ...vary, 'Access-Control-Allow-Origin': config.siteOrigin, 'Access-Control-Allow-Credentials': 'true' });
   }
 
@@ -366,8 +374,9 @@ export async function createEditor(config) {
       if (error instanceof GitHubError) {
         if (error.status === 401) {
           // the token expired or was revoked: end the session so the owner signs in again
-          await auth.end(cookies(req).get(sessionCookie));
-          return sendJson(res, 401, { error: 'GitHub access ended. Sign in again.' });
+          const lasts = await auth.end(cookies(req).get(sessionCookie));
+          return sendJson(res, lasts ? 401 : 500, lasts ? { error: 'GitHub access ended. Sign in again.' } : { error: keptAccess, sessionEnded: true },
+            { 'Set-Cookie': forgetSession });
         }
         console.error(`GitHub request failed: HTTP ${error.status} ${error.message}`);
         return sendJson(res, 502, { error: `GitHub: ${error.message}` });
