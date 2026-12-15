@@ -123,13 +123,13 @@ export const blobSha = (/** @type {string} */ content) => {
 
 /**
  * Whether a draft has changes that the editor did not submit or publish: its file compared with the one in its
- * open pull request, or else with the published version that it read or last merged. It asks GitHub nothing.
- * Null when the editor has no record of that version.
+ * open pull request, or else with the version that its last merge published or that it read. It asks GitHub
+ * nothing. Null when the editor has no record of that version.
  * @param {import('./drafts.js').Draft} draft @returns {boolean | null}
  */
 export function hasChanges(draft) {
-  const { submission, upstream } = draft;
-  const version = submission?.state === 'open' && submission.pr ? submission.blob : upstream?.sha;
+  const { submission, published, upstream } = draft;
+  const version = submission?.state === 'open' && submission.pr ? submission.blob : published ? published.blob : upstream?.sha;
   if (!version) return null;
   try {
     return blobSha(draftFile(draft).content) !== version;
@@ -439,10 +439,11 @@ export class Publisher {
   async #refresh(github, draft) {
     const submission = draft.submission;
     if (submission?.state !== 'open' || !submission.pr) {
-      // a draft that an older editor published has no version to compare with: find it in its recorded merge
-      if (!draft.published || draft.upstream || submission?.state !== 'merged') return { draft };
-      const upstream = await this.#mergedVersion(github, draft.path, submission);
-      return { draft: upstream ? await this.store.record(draft, { upstream }) : draft };
+      // an older editor did not record the file that the merge published: find it in the recorded merge
+      if (!draft.published || draft.published.blob || submission?.state !== 'merged') return { draft };
+      const version = await this.#mergedVersion(github, draft.path, submission);
+      if (!version) return { draft };
+      return { draft: await this.store.record(draft, { published: { ...draft.published, blob: version.sha }, upstream: draft.upstream ?? version }) };
     }
     const pr = await github.pull(submission.pr);
     if (pr.state === 'open') {
@@ -453,21 +454,25 @@ export class Publisher {
       return { draft: await this.store.record(draft, { submission: { ...submission, state: 'closed' } }) };
     }
     const merged = { ...submission, state: /** @type {const} */ ('merged'), mergeCommit: pr.merge_commit_sha };
-    // the next publication must replace exactly this version
-    const upstream = submission.blob ? { sha: submission.blob, commit: pr.merge_commit_sha } : await this.#mergedVersion(github, draft.path, merged, pr);
+    const version = await this.#mergedVersion(github, draft.path, merged, pr);
+    /*
+     * The next publication must replace exactly the version that the draft submitted. If someone changed the file
+     * in the pull request before it merged, the base branch has another version, which this draft must not undo.
+     */
+    const upstream = submission.blob ? { sha: submission.blob, commit: pr.merge_commit_sha } : version;
     return {
       draft: await this.store.record(draft, {
         submission: merged,
-        published: { revision: submission.revision ?? 0, mergedAt: pr.merged_at },
+        published: { revision: submission.revision ?? 0, mergedAt: pr.merged_at, ...(version ? { blob: version.sha } : {}) },
         ...(upstream ? { upstream } : {}),
       }),
     };
   }
 
   /**
-   * The article version that a merge published, for a submission from before the editor recorded it: the
-   * file in the recorded merge commit, which must be the file on the merged pull request's head. Never the
-   * base branch as it is now. Null when that cannot be confirmed.
+   * The article version that a merge published: the file in the recorded merge commit, which must be the file
+   * on the merged pull request's head. Never what the draft submitted, or the base branch as it is now. Null
+   * when that cannot be confirmed.
    * @param {GitHub} github @param {string | null} path @param {import('./drafts.js').Submission} submission @param {any} [pr]
    */
   async #mergedVersion(github, path, submission, pr) {

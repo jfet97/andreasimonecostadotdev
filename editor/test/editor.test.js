@@ -889,8 +889,11 @@ describe('editing published articles', () => {
     const { upstream, ...record } = JSON.parse(await readFile(file, 'utf8'));
     await writeFile(file, JSON.stringify({ ...record, upstream, submission: { seq: 2, branch: `editor/${draft.id}-2`, state: 'open', blob: blobSha(opened.source.content) } }));
     assert.deepEqual(await listed(draft.id), { path, changed: true, pr: undefined });
-    await writeFile(file, JSON.stringify(record));
-    assert.equal((await listed(draft.id)).changed, null);
+    delete record.published.blob;
+    for (const older of [{ ...record, upstream }, record]) {
+      await writeFile(file, JSON.stringify(older));
+      assert.equal((await listed(draft.id)).changed, null);
+    }
     const fresh = await newDraft(client, article({ title: opened.fields.title, slug: opened.fields.slug }));
     assert.deepEqual(await listed(fresh.id), { path: null, changed: null, pr: undefined }, 'a new draft with the same title and slug is not an edit');
   });
@@ -936,6 +939,78 @@ describe('editing published articles', () => {
     const stored = (await client.json(`/editor/api/drafts/${newer.draft.id}`)).data.draft;
     assert.deepEqual([stored.revision, stored.updatedAt, stored.fields.body], [edited.revision, edited.updatedAt, 'Newer words.']);
     assert.equal(stored.upstream.sha, blobSha(String(github.file('main', stored.path))), 'the version that merged');
+  });
+
+  test('a merge of other text than the draft submitted hides nothing, and Publish cannot undo that text', async () => {
+    const { github } = editor;
+    const client = editor.client();
+    await client.signIn(owner.login);
+    /** @param {string} id */
+    const listed = async (id) => {
+      const { submission, published, changed } = (await client.json('/editor/api/drafts')).data.drafts.find((/** @type {{ id: string }} */ item) => item.id === id);
+      return [submission.state, published, changed];
+    };
+    const fields = article({ title: 'Edited on GitHub', slug: 'edited-on-github', body: 'Original submitted text.' });
+    const source = `${fields.slug}.en.md`;
+    const path = `content/posts/${source}`;
+    const draft = await newDraft(client, fields);
+    const branch = `editor/${draft.id}-1`;
+    const { number } = (await publish(client, draft)).data.pull;
+    const mine = String(github.file(branch, path));
+    const theirs = mine.replace('Original submitted text.', 'Replacement text edited on GitHub.');
+    github.push(branch, { [path]: theirs });
+    github.merge(number);
+    assert.equal(github.file('main', path), theirs);
+
+    // without the merged file from GitHub, nothing is recorded
+    const { fetch } = globalThis;
+    globalThis.fetch = (url, options) => (String(url).includes('/contents/') ? Promise.reject(new TypeError('fetch failed')) : fetch(url, options));
+    try {
+      assert.deepEqual(await listed(draft.id), ['open', false, false]);
+    } finally {
+      globalThis.fetch = fetch;
+    }
+    assert.deepEqual(await listed(draft.id), ['merged', true, true]);
+
+    // an editor before this one recorded only what it submitted: the list does not trust that, and opening the draft looks
+    const file = join(editor.folder, 'data', 'drafts', `${draft.id}.json`);
+    const { published, ...record } = JSON.parse(await readFile(file, 'utf8'));
+    assert.deepEqual([published.blob, record.upstream.sha], [blobSha(theirs), blobSha(mine)]);
+    await writeFile(file, JSON.stringify({ ...record, published: { ...published, blob: undefined } }));
+    assert.deepEqual(await listed(draft.id), ['merged', true, null]);
+
+    // the draft never had their text, so it cannot replace it, with or without newer words
+    assert.equal((await client.json(`/editor/api/drafts/${draft.id}/status`)).data.state, 'stale');
+    const stored = (await client.json(`/editor/api/drafts/${draft.id}`)).data.draft;
+    assert.deepEqual([stored.published, stored.upstream], [published, record.upstream]);
+    const writes = github.writes.length;
+    for (const body of [fields.body, 'Newer words.']) {
+      const refused = await publish(client, (await save(client, (await client.json(`/editor/api/drafts/${draft.id}`)).data.draft, { body })).data.draft);
+      assert.equal(refused.status, 409);
+      assert.match(refused.data.error, /changed on main/);
+      assert.deepEqual(await listed(draft.id), ['merged', true, true]);
+    }
+    assert.equal(github.writes.length, writes, 'nothing was written');
+    assert.equal(github.file('main', path), theirs);
+
+    // Edit starts from their text in another draft, and this one keeps its own until it has the same text
+    serve({ posts: [{ title: fields.title, date: fields.date, lang: 'en', path: `/posts/${fields.slug}/`, source }] });
+    const fresh = await open(client, source);
+    assert.equal(fresh.status, 201, JSON.stringify(fresh.data));
+    assert.equal(fresh.data.draft.fields.body, 'Replacement text edited on GitHub.\n');
+    const kept = (await client.json(`/editor/api/drafts/${draft.id}`)).data.draft;
+    assert.equal(kept.fields.body, 'Newer words.');
+    await save(client, kept, { body: 'Replacement text edited on GitHub.' });
+    assert.deepEqual(await listed(draft.id), ['merged', true, false]);
+
+    // a merge commit without the file, or with another one than the pull request, proves nothing
+    for (const slug of ['merge-without-file', 'merge-with-other-file']) {
+      const unknown = await newDraft(client, article({ title: slug, slug }));
+      const merged = github.pulls.get((await publish(client, unknown)).data.pull.number);
+      github.merge(merged.number);
+      merged.merge_commit_sha = slug === 'merge-without-file' ? 'f'.repeat(40) : github.push('main', { [`content/posts/${slug}.en.md`]: 'Other text.\n' });
+      assert.deepEqual(await listed(unknown.id), ['merged', true, null], slug);
+    }
   });
 
   test('the drafts list waits only a short time for GitHub or for a draft in use, and never undoes a save', async () => {
@@ -1309,11 +1384,12 @@ describe('editing published articles', () => {
     const client = editor.client();
     await client.signIn(owner.login);
     const file = (/** @type {string} */ id) => join(editor.folder, 'data', 'drafts', `${id}.json`);
-    /** Rewrites a draft as an older editor stored it: no blob in its submission, no source and no upstream. @param {string} id */
+    /** Rewrites a draft as an older editor stored it: no blob in its submission or its merge, no source and no upstream. @param {string} id */
     const older = async (id) => {
       const { upstream, source, ...stored } = JSON.parse(await readFile(file(id), 'utf8'));
       const { blob, ...submission } = stored.submission;
       assert.equal(source, undefined);
+      delete stored.published?.blob;
       await writeFile(file(id), JSON.stringify({ ...stored, submission }));
       return { upstream, blob };
     };
