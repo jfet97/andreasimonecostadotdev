@@ -829,6 +829,249 @@ describe('editing published articles', () => {
     assert.equal(github.writes.length, writes, 'opening and saving write nothing to GitHub');
   });
 
+  test('the drafts list tells which drafts have unpublished changes, and asks GitHub only about open pull requests', async () => {
+    const { github } = editor;
+    const client = editor.client();
+    await client.signIn(owner.login);
+    const name = 'Parsing raw data with existential types.en.md';
+    list([name]);
+    /** What the list says about a draft, while GitHub and the site cannot be reached. @param {string} id */
+    const listed = async (id) => {
+      const { fetch } = globalThis;
+      /** @type {string[]} */
+      const asked = [];
+      globalThis.fetch = (url) => {
+        asked.push(String(url));
+        return Promise.reject(new TypeError('fetch failed'));
+      };
+      try {
+        /** @type {{ drafts: any[] }} */
+        const { drafts } = (await client.json('/editor/api/drafts')).data;
+        const open = drafts.filter(({ submission: last }) => last?.state === 'open' && last.pr).map(({ submission: last }) => `${github.url}/repos/site-owner/site/pulls/${last.pr}`);
+        assert.deepEqual(asked.sort(), open.sort());
+        const { path, changed, submission } = drafts.find((/** @type {{ id: string }} */ item) => item.id === id);
+        return { path, changed, pr: submission?.state === 'open' ? submission.pr : undefined };
+      } finally {
+        globalThis.fetch = fetch;
+      }
+    };
+    const opened = (await open(client, name)).data.draft;
+    const path = `content/posts/${name}`;
+    assert.deepEqual(await listed(opened.id), { path, changed: false, pr: undefined }, 'opening it changes nothing');
+
+    // every autosaved change counts, and going back to the published text clears it
+    let draft = (await save(client, opened, { description: 'Private.' })).data.draft;
+    assert.equal((await listed(draft.id)).changed, true);
+    draft = (await save(client, draft, { date: '' })).data.draft;
+    assert.equal((await listed(draft.id)).changed, true, 'a detail that cannot be published yet');
+    draft = (await save(client, draft, opened.fields)).data.draft;
+    assert.equal(draft.revision, 4);
+    assert.equal((await listed(draft.id)).changed, false);
+
+    // an open pull request: only what it does not have is a private change
+    draft = (await save(client, draft, { description: 'Submitted.' })).data.draft;
+    const number = (await publish(client, draft)).data.pull.number;
+    assert.deepEqual(await listed(draft.id), { path, changed: false, pr: number });
+    draft = (await save(client, draft, { description: 'Newer.' })).data.draft;
+    assert.deepEqual(await listed(draft.id), { path, changed: true, pr: number });
+
+    // after the merge, the merged version is the published one
+    github.merge(number);
+    assert.equal((await client.json(`/editor/api/drafts/${draft.id}/status`)).data.state, 'merged');
+    assert.deepEqual(await listed(draft.id), { path, changed: true, pr: undefined });
+    draft = (await save(client, draft, { description: 'Submitted.' })).data.draft;
+    assert.equal((await listed(draft.id)).changed, false);
+    draft = (await save(client, draft, opened.fields)).data.draft;
+    assert.equal((await listed(draft.id)).changed, true, 'the text from before the merge is a change now');
+
+    // a publication that stopped before its pull request, then a draft without a recorded version: the list does not guess
+    const file = join(editor.folder, 'data', 'drafts', `${draft.id}.json`);
+    const { upstream, ...record } = JSON.parse(await readFile(file, 'utf8'));
+    await writeFile(file, JSON.stringify({ ...record, upstream, submission: { seq: 2, branch: `editor/${draft.id}-2`, state: 'open', blob: blobSha(opened.source.content) } }));
+    assert.deepEqual(await listed(draft.id), { path, changed: true, pr: undefined });
+    delete record.published.blob;
+    for (const older of [{ ...record, upstream }, record]) {
+      await writeFile(file, JSON.stringify(older));
+      assert.equal((await listed(draft.id)).changed, null);
+    }
+    const fresh = await newDraft(client, article({ title: opened.fields.title, slug: opened.fields.slug }));
+    assert.deepEqual(await listed(fresh.id), { path: null, changed: null, pr: undefined }, 'a new draft with the same title and slug is not an edit');
+  });
+
+  test('the drafts list records what happened to submitted pull requests, each on its own', async () => {
+    const { github } = editor;
+    const client = editor.client();
+    await client.signIn(owner.login);
+    /** @param {string} slug */
+    const submit = async (slug) => {
+      const draft = await newDraft(client, article({ title: slug, slug }));
+      return { draft, pr: github.pulls.get((await publish(client, draft)).data.pull.number) };
+    };
+    const [merged, newer, elsewhere, closed, moved, missing, running] = [
+      await submit('list-merged'), await submit('list-newer'), await submit('list-elsewhere'), await submit('list-closed'),
+      await submit('list-moved'), await submit('list-missing'), await submit('list-running'),
+    ];
+    // newer drafts, which the list asks about before the others
+    for (let count = 0; count < 10; count += 1) await submit(`list-newest-${count}`);
+    github.merge(merged.pr.number);
+    const edited = (await save(client, newer.draft, { body: 'Newer words.' })).data.draft;
+    github.merge(newer.pr.number);
+    // a merge into another branch publishes nothing, and neither does a pull request that someone closed or moved
+    Object.assign(elsewhere.pr, { state: 'closed', merged: true, merged_at: new Date().toISOString(), merge_commit_sha: 'f'.repeat(40), base: { ref: 'other' } });
+    closed.pr.state = 'closed';
+    moved.pr.base = { ref: 'other' };
+    github.pulls.delete(missing.pr.number);
+
+    const writes = github.writes.length;
+    /** @type {{ status: number, data: { drafts: any[] } }} */
+    const { status, data } = await client.json('/editor/api/drafts');
+    assert.equal(status, 200);
+    const says = (/** @type {{ draft: { id: string } }} */ { draft }) => {
+      const { submission, published, changed } = data.drafts.find(({ id }) => id === draft.id);
+      return [submission.state, published, changed];
+    };
+    assert.deepEqual(says(merged), ['merged', true, false]);
+    assert.deepEqual(says(newer), ['merged', true, true]);
+    assert.deepEqual(says(elsewhere), ['closed', false, null]);
+    assert.deepEqual(says(closed), ['closed', false, null]);
+    for (const open of [moved, missing, running]) assert.deepEqual(says(open), ['open', false, false], 'the last recorded state');
+    assert.equal(github.writes.length, writes, 'the list writes nothing to GitHub');
+    const stored = (await client.json(`/editor/api/drafts/${newer.draft.id}`)).data.draft;
+    assert.deepEqual([stored.revision, stored.updatedAt, stored.fields.body], [edited.revision, edited.updatedAt, 'Newer words.']);
+    assert.equal(stored.upstream.sha, blobSha(String(github.file('main', stored.path))), 'the version that merged');
+  });
+
+  test('a merge of other text than the draft submitted hides nothing, and Publish cannot undo that text', async () => {
+    const { github } = editor;
+    const client = editor.client();
+    await client.signIn(owner.login);
+    /** @param {string} id */
+    const listed = async (id) => {
+      const { submission, published, changed } = (await client.json('/editor/api/drafts')).data.drafts.find((/** @type {{ id: string }} */ item) => item.id === id);
+      return [submission.state, published, changed];
+    };
+    const fields = article({ title: 'Edited on GitHub', slug: 'edited-on-github', body: 'Original submitted text.' });
+    const source = `${fields.slug}.en.md`;
+    const path = `content/posts/${source}`;
+    const draft = await newDraft(client, fields);
+    const branch = `editor/${draft.id}-1`;
+    const { number } = (await publish(client, draft)).data.pull;
+    const mine = String(github.file(branch, path));
+    const theirs = mine.replace('Original submitted text.', 'Replacement text edited on GitHub.');
+    github.push(branch, { [path]: theirs });
+    github.merge(number);
+    assert.equal(github.file('main', path), theirs);
+
+    // without the merged file from GitHub, nothing is recorded
+    const { fetch } = globalThis;
+    globalThis.fetch = (url, options) => (String(url).includes('/contents/') ? Promise.reject(new TypeError('fetch failed')) : fetch(url, options));
+    try {
+      assert.deepEqual(await listed(draft.id), ['open', false, false]);
+    } finally {
+      globalThis.fetch = fetch;
+    }
+    assert.deepEqual(await listed(draft.id), ['merged', true, true]);
+
+    // an editor before this one recorded only what it submitted: the list does not trust that, and opening the draft looks
+    const file = join(editor.folder, 'data', 'drafts', `${draft.id}.json`);
+    const { published, ...record } = JSON.parse(await readFile(file, 'utf8'));
+    assert.deepEqual([published.blob, record.upstream.sha], [blobSha(theirs), blobSha(mine)]);
+    await writeFile(file, JSON.stringify({ ...record, published: { ...published, blob: undefined } }));
+    assert.deepEqual(await listed(draft.id), ['merged', true, null]);
+
+    // the draft never had their text, so it cannot replace it, with or without newer words
+    assert.equal((await client.json(`/editor/api/drafts/${draft.id}/status`)).data.state, 'stale');
+    const stored = (await client.json(`/editor/api/drafts/${draft.id}`)).data.draft;
+    assert.deepEqual([stored.published, stored.upstream], [published, record.upstream]);
+    const writes = github.writes.length;
+    for (const body of [fields.body, 'Newer words.']) {
+      const refused = await publish(client, (await save(client, (await client.json(`/editor/api/drafts/${draft.id}`)).data.draft, { body })).data.draft);
+      assert.equal(refused.status, 409);
+      assert.match(refused.data.error, /changed on main/);
+      assert.deepEqual(await listed(draft.id), ['merged', true, true]);
+    }
+    assert.equal(github.writes.length, writes, 'nothing was written');
+    assert.equal(github.file('main', path), theirs);
+
+    // Edit starts from their text in another draft, and this one keeps its own until it has the same text
+    serve({ posts: [{ title: fields.title, date: fields.date, lang: 'en', path: `/posts/${fields.slug}/`, source }] });
+    const fresh = await open(client, source);
+    assert.equal(fresh.status, 201, JSON.stringify(fresh.data));
+    assert.equal(fresh.data.draft.fields.body, 'Replacement text edited on GitHub.\n');
+    const kept = (await client.json(`/editor/api/drafts/${draft.id}`)).data.draft;
+    assert.equal(kept.fields.body, 'Newer words.');
+    await save(client, kept, { body: 'Replacement text edited on GitHub.' });
+    assert.deepEqual(await listed(draft.id), ['merged', true, false]);
+
+    // a merge commit without the file, or with another one than the pull request, proves nothing
+    for (const slug of ['merge-without-file', 'merge-with-other-file']) {
+      const unknown = await newDraft(client, article({ title: slug, slug }));
+      const merged = github.pulls.get((await publish(client, unknown)).data.pull.number);
+      github.merge(merged.number);
+      merged.merge_commit_sha = slug === 'merge-without-file' ? 'f'.repeat(40) : github.push('main', { [`content/posts/${slug}.en.md`]: 'Other text.\n' });
+      assert.deepEqual(await listed(unknown.id), ['merged', true, null], slug);
+    }
+  });
+
+  test('the drafts list waits only a short time for GitHub or for a draft in use, and never undoes a save', async () => {
+    const { github } = editor;
+    const client = editor.client();
+    await client.signIn(owner.login);
+    const draft = await newDraft(client, article({ title: 'Slow', slug: 'list-slow' }));
+    const { number } = (await publish(client, draft)).data.pull;
+    github.merge(number);
+    const submission = async () => (await client.json('/editor/api/drafts')).data.drafts.find((/** @type {{ id: string }} */ item) => item.id === draft.id).submission.state;
+
+    const { fetch } = globalThis;
+    /** @type {(() => void)[]} */
+    const held = [];
+    // like a server that accepts the connection and never answers: only the caller's signal ends it
+    globalThis.fetch = (_url, options) => new Promise((_resolve, reject) => {
+      if (options?.signal?.aborted) return reject(options.signal.reason);
+      held.push(() => reject(new TypeError('fetch failed')));
+      options?.signal?.addEventListener('abort', () => reject(options.signal?.reason));
+    });
+    try {
+      let start = Date.now();
+      assert.equal(await submission(), 'open');
+      assert.ok(Date.now() - start < 5_000, 'the list has its own time limit');
+      start = Date.now();
+      const saved = await save(client, draft, { body: 'Saved at once.' });
+      assert.equal(saved.status, 200);
+      assert.ok(Date.now() - start < 1_000, 'nothing keeps the draft after that');
+
+      // the status request holds the draft for as long as GitHub takes
+      const status = client.json(`/editor/api/drafts/${draft.id}/status`);
+      start = Date.now();
+      assert.equal(await submission(), 'open');
+      assert.ok(Date.now() - start < 5_000);
+      held.forEach((end) => end());
+      await status;
+
+      // the next visit asks again, and a save while GitHub answers waits, so neither overwrites the other
+      /** @type {PromiseWithResolvers<void>} */
+      const asked = Promise.withResolvers();
+      /** @type {PromiseWithResolvers<void>} */
+      const answer = Promise.withResolvers();
+      globalThis.fetch = async (url, options) => {
+        if (String(url).endsWith(`/pulls/${number}`)) asked.resolve();
+        await answer.promise;
+        return fetch(url, options);
+      };
+      const visit = submission();
+      await asked.promise;
+      const saving = save(client, saved.data.draft, { body: 'Saved during the check.' });
+      await Promise.race([saving, new Promise((resolve) => setTimeout(resolve, 200))]);
+      answer.resolve();
+      assert.equal(await visit, 'merged');
+      assert.equal((await saving).status, 200);
+      const latest = (await client.json(`/editor/api/drafts/${draft.id}`)).data.draft;
+      assert.deepEqual([latest.fields.body, latest.submission.state, Boolean(latest.published)], ['Saved during the check.', 'merged', true]);
+    } finally {
+      globalThis.fetch = fetch;
+    }
+  });
+
   test('publishes only the historical file, with every other line kept, and starts later edits from the merge', async () => {
     const { github } = editor;
     const client = editor.client();
@@ -1083,6 +1326,17 @@ describe('editing published articles', () => {
     assert.equal(reused.data.draft.id, next.id);
     assert.equal(reused.data.draft.submission.state, 'closed');
     assert.equal(reused.data.draft.fields.description, 'Mine too.');
+
+    // a first publication that merged is the article on the site, also when the editor has not seen the merge yet
+    const fields = article({ title: 'Merged on GitHub', slug: 'merged-on-github' });
+    const added = (await save(client, (await client.json('/editor/api/drafts', { method: 'POST' })).data.draft, fields)).data.draft;
+    github.merge((await publish(client, added)).data.pull.number);
+    const source = `${fields.slug}.en.md`;
+    serve({ posts: [{ title: fields.title, date: fields.date, lang: 'en', path: `/posts/${fields.slug}/`, source }] });
+    const merged = await open(client, source);
+    assert.equal(merged.status, 200, JSON.stringify(merged.data));
+    assert.equal(merged.data.draft.id, added.id);
+    assert.equal(merged.data.draft.submission.state, 'merged');
   });
 
   test('never writes over a change that someone pushed to the pull request branch', async () => {
@@ -1130,11 +1384,12 @@ describe('editing published articles', () => {
     const client = editor.client();
     await client.signIn(owner.login);
     const file = (/** @type {string} */ id) => join(editor.folder, 'data', 'drafts', `${id}.json`);
-    /** Rewrites a draft as an older editor stored it: no blob in its submission, no source and no upstream. @param {string} id */
+    /** Rewrites a draft as an older editor stored it: no blob in its submission or its merge, no source and no upstream. @param {string} id */
     const older = async (id) => {
       const { upstream, source, ...stored } = JSON.parse(await readFile(file(id), 'utf8'));
       const { blob, ...submission } = stored.submission;
       assert.equal(source, undefined);
+      delete stored.published?.blob;
       await writeFile(file(id), JSON.stringify({ ...stored, submission }));
       return { upstream, blob };
     };

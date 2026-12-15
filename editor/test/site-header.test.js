@@ -473,7 +473,7 @@ test('Sign out asks on the editor and returns to the same page; the drafts stay'
   const again = await profile(true);
   const editorPage = await again.newPage();
   await editorPage.goto(`${editorOrigin}/editor/`);
-  await editorPage.locator('#drafts li', { hasText: articles.en.title }).waitFor();
+  await editorPage.locator('#drafts li', { hasText: 'Left for the site' }).waitFor();
   await again.close();
   await context.close();
 });

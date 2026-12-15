@@ -7,6 +7,8 @@
  * @typedef {{ state: string, revision: number, pull?: { number: number, url: string, revision?: number },
  *   checks?: { name: string, status: string, conclusion: string | null, url: string }[],
  *   autoMerge?: boolean, open?: boolean, release?: string, warning?: string }} Status
+ * @typedef {{ id: string, title: string, lang: 'en' | 'it', updatedAt: string, path: string | null, changed: boolean | null,
+ *   submission: { state: string, pr?: number } | null, published: boolean, editing: boolean }} DraftSummary
  */
 
 const element = (/** @type {string} */ id) => /** @type {HTMLElement} */ (document.getElementById(id));
@@ -457,8 +459,57 @@ const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', tim
 const dayFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeZone: 'UTC' });
 const languageNames = { en: 'English', it: 'Italiano' };
 
-/** The site's own list of published articles. It loads apart from the drafts, and fails apart from them. @param {number} view */
-async function showPublished(view) {
+const submitted = (/** @type {DraftSummary} */ { submission }) => submission?.state === 'open' && Boolean(submission.pr);
+
+/**
+ * A draft that edits a published article, or that was published itself. Any other draft can have a file too, from
+ * its first submission: until that merges, an article in the same file is not a version of the draft.
+ * @param {DraftSummary} draft
+ */
+const ofPublished = ({ editing, published }) => editing || published;
+
+/** What a draft of a published article has that the site may not have, from the editor's own records. @param {DraftSummary} draft */
+function changesOf(draft) {
+  if (submitted(draft)) return `submitted in pull request #${draft.submission?.pr}${draft.changed ? ', with newer private changes' : ''}`;
+  return draft.changed ? 'unpublished changes' : draft.changed === null ? 'possible unpublished changes' : 'no unpublished changes';
+}
+
+/** @param {DraftSummary[]} drafts @param {boolean} [more] whether other drafts still wait for the published articles */
+function showDrafts(drafts, more = false) {
+  element('list-empty').hidden = more || drafts.length > 0;
+  element('drafts').replaceChildren(...drafts.map((draft) => {
+    const item = document.createElement('li');
+    const link = Object.assign(document.createElement('a'), { href: `#/drafts/${draft.id}` });
+    const title = Object.assign(document.createElement('strong'), { textContent: draft.title || 'Untitled draft' });
+    const state = submitted(draft) ? changesOf(draft) : draft.published ? `published, ${changesOf(draft)}`
+      : draft.editing ? `edit of a published article, ${changesOf(draft)}` : 'private draft';
+    const meta = Object.assign(document.createElement('span'), {
+      textContent: `${languageNames[draft.lang]}, ${state}, edited ${dateFormat.format(new Date(draft.updatedAt))}`,
+    });
+    link.append(title, meta);
+    item.append(link);
+    return item;
+  }));
+}
+
+/** The line of a published article for a private copy of it, with a link that opens that copy. @param {DraftSummary} draft @param {string} title */
+function copyLine(draft, title) {
+  const line = Object.assign(document.createElement('div'), { className: 'private-copy' });
+  const changes = changesOf(draft);
+  const edited = `edited ${dateFormat.format(new Date(draft.updatedAt))}`;
+  const link = Object.assign(document.createElement('a'), { href: `#/drafts/${draft.id}`, className: 'quiet' });
+  link.append('Resume', Object.assign(document.createElement('span'), { className: 'visually-hidden', textContent: ` ${title}, ${edited}` }));
+  line.append(Object.assign(document.createElement('span'), { textContent: `${changes[0].toUpperCase()}${changes.slice(1)}, ${edited}` }), link);
+  return line;
+}
+
+/**
+ * The site's own list of published articles, which fails apart from the drafts. A draft of a published article
+ * belongs to its row in the list, by file and language: the row tells what is not published yet, and nothing when
+ * the draft has no changes. Only then does the draft leave the Drafts list, so each one stays within reach.
+ * @param {number} view @param {DraftSummary[]} [drafts] none when the drafts did not load
+ */
+async function showPublished(view, drafts) {
   const status = element('published-state');
   const retry = element('published-retry');
   status.className = '';
@@ -472,7 +523,10 @@ async function showPublished(view) {
     status.textContent = posts.length
       ? `${posts.length} on the site: ${count('en')} English, ${count('it')} Italiano.`
       : 'The site has no published articles yet.';
+    const listed = new Set();
     element('published').replaceChildren(...posts.map((post) => {
+      const copies = (drafts ?? []).filter((draft) => ofPublished(draft) && draft.path === `content/posts/${post.source}` && draft.lang === post.lang);
+      for (const { id } of copies) listed.add(id);
       const item = document.createElement('li');
       const link = Object.assign(document.createElement('a'), { href: post.url, rel: 'noreferrer', target: '_blank' });
       const title = Object.assign(document.createElement('strong'), { textContent: post.title, lang: post.lang });
@@ -485,14 +539,18 @@ async function showPublished(view) {
       item.append(link);
       if (post.editable && post.source) item.append(editButton(post.title, post.source, view));
       else if (post.source) item.append(Object.assign(document.createElement('span'), { className: 'not-editable', textContent: 'MDX: edit it on GitHub' }));
+      item.append(...copies.filter((draft) => draft.changed !== false || submitted(draft)).map((draft) => copyLine(draft, post.title)));
       return item;
     }));
+    if (drafts?.some(ofPublished)) showDrafts(drafts.filter(({ id }) => !listed.has(id)));
   } catch (error) {
     if (state.view !== view) return;
     if (error instanceof ApiError && error.status === 401) return sessionEnded();
     status.className = 'failed';
     status.textContent = `The published articles could not be loaded. ${error instanceof Error ? error.message : ''}`;
+    retry.onclick = () => void showPublished(view, drafts);
     retry.hidden = false;
+    if (drafts) showDrafts(drafts);
   }
 }
 
@@ -517,31 +575,20 @@ function editButton(title, source, view) {
   return button;
 }
 
-element('published-retry').addEventListener('click', () => {
-  if (!element('list-view').hidden) void showPublished(state.view);
-});
-
 /** @param {number} view */
 async function showList(view) {
   element('list-view').hidden = false;
   document.title = 'Articles | Site editor';
-  void showPublished(view);
-  const { drafts } = await api('/api/drafts');
-  if (state.view !== view) return;
-  element('list-empty').hidden = drafts.length > 0;
-  element('drafts').replaceChildren(...drafts.map((/** @type {any} */ draft) => {
-    const item = document.createElement('li');
-    const link = Object.assign(document.createElement('a'), { href: `#/drafts/${draft.id}` });
-    const title = Object.assign(document.createElement('strong'), { textContent: draft.title || 'Untitled draft' });
-    const state = draft.submission?.state === 'open' ? `pull request #${draft.submission.pr} open`
-      : draft.published ? 'published' : draft.editing ? 'edit of a published article' : 'private draft';
-    const meta = Object.assign(document.createElement('span'), {
-      textContent: `${draft.lang === 'it' ? 'Italiano' : 'English'}, ${state}, edited ${dateFormat.format(new Date(draft.updatedAt))}`,
-    });
-    link.append(title, meta);
-    item.append(link);
-    return item;
-  }));
+  /** @type {DraftSummary[] | undefined} */
+  let drafts;
+  try {
+    ({ drafts } = /** @type {{ drafts: DraftSummary[] }} */ (await api('/api/drafts')));
+    if (state.view !== view) return;
+    // a draft of a published article waits for the site's list, which may have its row
+    showDrafts(drafts.filter((draft) => !ofPublished(draft)), drafts.some(ofPublished));
+  } finally {
+    if (state.view === view) void showPublished(view, drafts);
+  }
 }
 
 /** @param {string} id @param {number} view */

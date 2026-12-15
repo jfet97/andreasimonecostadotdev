@@ -65,7 +65,7 @@ checks that the pull request still merges that branch into `main` and changes
 only this article, to the content it wrote; auto-merge is bound to that head
 commit. A file that is already on `main` is replaced only by a draft that
 published it or opened it from the published list, and only while `main` still
-has the version (Git blob ID) that the draft read or last merged. Before it
+has the version (Git blob ID) that the draft read or last submitted. Before it
 commits, the branch must still have the file as the editor left it: its last
 commit there, or the version that the branch started from. A change that someone
 pushed to the branch is never replaced: Publish is refused and auto-merge is
@@ -85,13 +85,44 @@ file, on `EDITOR_SITE_ORIGIN`, with a time and size limit and without following
 redirects, and links only to pages on that origin. If the site cannot be
 reached, the list says so and offers a retry; drafts keep working.
 
+**Which list.** A draft that edits a published article, or that the editor has
+seen published, belongs to the article's row in the site's list, matched by file
+and language. The row shows what is not published yet, such as "Unpublished
+changes", with a Resume link for each such draft, so a draft that became
+outdated stays within reach next to a newer one.
+A draft without changes, such as an article that was only opened, shows nothing:
+it stays stored, and Edit opens it again while `main` has the same version. To
+tell, the editor compares the file that the draft would publish with the blob ID
+it recorded: the one in its open pull request, or else the one in its last merge
+commit, or the one it read. If someone changed the file in the pull request on
+GitHub before it merged, the draft's own text is therefore still an unpublished
+change. Without a confirmed blob ID, the row says "Possible unpublished
+changes"; for an article that an older editor published, opening the draft once
+looks for it in the merge. Drafts lists all the others: any draft whose
+article the site does not list, or while the site's list cannot be loaded, and
+new drafts. A submitted new draft already has a file, but it stays in Drafts
+until the editor records its merge: the file alone does not show that the
+article on the site came from this draft, since someone else can add an article
+with the same file name to `main`.
+
+**Merges while the editor is closed.** Before the editor lists the drafts, it
+asks GitHub about each draft with an open pull request, and only those, and
+records whether the pull request merged or closed. So an article that merged
+after its draft was left is in its published row on the next visit, as soon as
+the site lists it. The check has three seconds for all drafts together. If
+GitHub does not answer in that time, or a pull request no longer merges its
+draft, the list shows the last recorded state; the next visit asks again, and
+opening the draft shows the reason. A list that is already open does not update
+by itself.
+
 **Editing published articles.** Each Markdown article in the list has an Edit
 button. The editor accepts only a file name that the site's current
 `/posts.json` lists: a `.md` name in `content/posts`, with no folder. It reads
 that file from the newest `main` commit, checks that its language and address
 match the site, and starts a private draft with it, or opens the draft that
-already edits that version or has an open pull request. Before it chooses, it
-records whether GitHub merged or closed each such pull request. The draft records the file's path, the commit and
+already edits that version or has an open pull request for this article. Before
+it chooses, it records whether GitHub merged or closed each pull request for the
+file. The draft records the file's path, the commit and
 blob ID it read, and the file itself. The file name, slug and language stay
 fixed, so the address and the comments stay with the article. Publish changes
 only the front matter lines of the details that changed, adds new details at
@@ -101,14 +132,14 @@ this. The editor refuses front matter it cannot rewrite safely: it accepts one
 `key: value` pair per line, with a JSON string, a JSON list of strings, `true`,
 `false` or one word, which YAML reads as JSON does. MDX articles only open on
 the site. The pull request may only modify that file. If `main` has another
-version than the one the draft read or last merged, for example after an edit
-on GitHub, Publish is refused and auto-merge is turned off; the draft keeps its
-text, and Edit starts a new draft from the current version. A draft that an
-older editor published has no recorded version: the editor takes it from the
-recorded merge commit, which must have the same file as the merged pull
-request's head, and never from `main` as it is now. If it cannot confirm that
-version, Publish is refused in the same way. Opening, saving and previewing
-never write to GitHub.
+version than the one the draft read or last submitted, for example after an edit
+on GitHub, also in the draft's own pull request, Publish is refused and
+auto-merge is turned off; the draft keeps its text, and Edit starts a new draft
+from the current version. A draft that an older editor published has no recorded
+version: the editor takes it from the recorded merge commit, which must have the
+same file as the merged pull request's head, and never from `main` as it is now.
+If it cannot confirm that version, Publish is refused in the same way. Opening,
+saving and previewing never write to GitHub.
 
 **The site's header.** When the site is built with `PUBLIC_EDITOR_ORIGIN`, the
 editor's origin, each page asks the editor whether the owner is signed in in

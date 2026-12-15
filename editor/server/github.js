@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { readArticle } from './article.js';
+import { draftFile, readArticle } from './article.js';
 import { fixedPathMessage } from './drafts.js';
 import { HttpError } from './http.js';
 
@@ -25,12 +25,13 @@ const encodePath = (/** @type {string} */ path) => path.split('/').map(encodeURI
 
 /** A REST and GraphQL client for one repository, acting with the owner's user token. */
 export class GitHub {
-  /** @param {{ apiUrl: string, repository: string, token: string }} options */
-  constructor({ apiUrl, repository, token }) {
+  /** @param {{ apiUrl: string, repository: string, token: string, signal?: AbortSignal }} options the signal ends all requests */
+  constructor({ apiUrl, repository, token, signal }) {
     this.apiUrl = apiUrl;
     this.repository = repository;
     this.owner = repository.split('/')[0];
     this.token = token;
+    this.signal = signal;
   }
 
   /**
@@ -50,7 +51,7 @@ export class GitHub {
       },
       body: body === undefined ? undefined : JSON.stringify(body),
       redirect: 'error',
-      signal: AbortSignal.timeout(20_000),
+      signal: this.signal ?? AbortSignal.timeout(20_000),
     });
     const text = await response.text();
     /** @type {any} */
@@ -121,6 +122,25 @@ export const blobSha = (/** @type {string} */ content) => {
 };
 
 /**
+ * Whether a draft has changes that the editor did not submit or publish: its file compared with the one in its
+ * open pull request, or else with the version that its last merge published or that it read. It asks GitHub
+ * nothing. Null when the editor has no record of that version.
+ * @param {import('./drafts.js').Draft} draft @returns {boolean | null}
+ */
+export function hasChanges(draft) {
+  const { submission, published, upstream } = draft;
+  const version = submission?.state === 'open' && submission.pr ? submission.blob : published ? published.blob : upstream?.sha;
+  if (!version) return null;
+  try {
+    return blobSha(draftFile(draft).content) !== version;
+  } catch (error) {
+    // details that cannot be written to the file yet, such as an empty date, were never published
+    if (error instanceof HttpError) return true;
+    throw error;
+  }
+}
+
+/**
  * The outcome of one named GitHub Actions job on a commit, from its latest run. A check with
  * another name, or from another app, cannot stand in for it.
  * @param {CheckRun[]} runs @param {string} name @returns {'pending' | 'failed' | 'passed'}
@@ -153,9 +173,9 @@ export class Publisher {
     this.releaseCheck = releaseCheck;
   }
 
-  /** @param {string} token */
-  client(token) {
-    return new GitHub({ apiUrl: this.apiUrl, repository: this.repository, token });
+  /** @param {string} token @param {AbortSignal} [signal] */
+  client(token, signal) {
+    return new GitHub({ apiUrl: this.apiUrl, repository: this.repository, token, signal });
   }
 
   /**
@@ -179,7 +199,8 @@ export class Publisher {
       /*
        * The draft that edits this version, or one with an open pull request, which then shows any conflict.
        * Each candidate first records what happened to its pull request on GitHub, under its own lock, so a
-       * pull request that someone closed or merged does not keep an outdated draft in use.
+       * pull request that someone closed or merged does not keep an outdated draft in use. The open pull request
+       * of a first publication does not count: its draft is another article with the same file name.
        */
       for (const { id } of (await this.store.list()).filter((draft) => draft.path === article.file)) {
         const current = await this.store.lock(id, async () => {
@@ -190,7 +211,9 @@ export class Publisher {
           if (error instanceof HttpError) return null;
           throw error;
         });
-        if (current && (current.upstream?.sha === found.sha || current.submission?.state === 'open')) return { draft: current, reused: true };
+        if (!current) continue;
+        const submitted = (current.source || current.published) && current.submission?.state === 'open';
+        if (submitted || current.upstream?.sha === found.sha) return { draft: current, reused: true };
       }
       const draft = await this.store.create({
         fields: source.fields,
@@ -416,10 +439,11 @@ export class Publisher {
   async #refresh(github, draft) {
     const submission = draft.submission;
     if (submission?.state !== 'open' || !submission.pr) {
-      // a draft that an older editor published has no version to compare with: find it in its recorded merge
-      if (!draft.published || draft.upstream || submission?.state !== 'merged') return { draft };
-      const upstream = await this.#mergedVersion(github, draft.path, submission);
-      return { draft: upstream ? await this.store.record(draft, { upstream }) : draft };
+      // an older editor did not record the file that the merge published: find it in the recorded merge
+      if (!draft.published || draft.published.blob || submission?.state !== 'merged') return { draft };
+      const version = await this.#mergedVersion(github, draft.path, submission);
+      if (!version) return { draft };
+      return { draft: await this.store.record(draft, { published: { ...draft.published, blob: version.sha }, upstream: draft.upstream ?? version }) };
     }
     const pr = await github.pull(submission.pr);
     if (pr.state === 'open') {
@@ -430,21 +454,25 @@ export class Publisher {
       return { draft: await this.store.record(draft, { submission: { ...submission, state: 'closed' } }) };
     }
     const merged = { ...submission, state: /** @type {const} */ ('merged'), mergeCommit: pr.merge_commit_sha };
-    // the next publication must replace exactly this version
-    const upstream = submission.blob ? { sha: submission.blob, commit: pr.merge_commit_sha } : await this.#mergedVersion(github, draft.path, merged, pr);
+    const version = await this.#mergedVersion(github, draft.path, merged, pr);
+    /*
+     * The next publication must replace exactly the version that the draft submitted. If someone changed the file
+     * in the pull request before it merged, the base branch has another version, which this draft must not undo.
+     */
+    const upstream = submission.blob ? { sha: submission.blob, commit: pr.merge_commit_sha } : version;
     return {
       draft: await this.store.record(draft, {
         submission: merged,
-        published: { revision: submission.revision ?? 0, mergedAt: pr.merged_at },
+        published: { revision: submission.revision ?? 0, mergedAt: pr.merged_at, ...(version ? { blob: version.sha } : {}) },
         ...(upstream ? { upstream } : {}),
       }),
     };
   }
 
   /**
-   * The article version that a merge published, for a submission from before the editor recorded it: the
-   * file in the recorded merge commit, which must be the file on the merged pull request's head. Never the
-   * base branch as it is now. Null when that cannot be confirmed.
+   * The article version that a merge published: the file in the recorded merge commit, which must be the file
+   * on the merged pull request's head. Never what the draft submitted, or the base branch as it is now. Null
+   * when that cannot be confirmed.
    * @param {GitHub} github @param {string | null} path @param {import('./drafts.js').Submission} submission @param {any} [pr]
    */
   async #mergedVersion(github, path, submission, pr) {
@@ -461,6 +489,29 @@ export class Publisher {
   status(token, id) {
     const github = this.client(token);
     return this.store.lock(id, async () => this.#status(github, await this.store.require(id)));
+  }
+
+  /**
+   * For the drafts list: records which submitted pull requests merged or closed since the editor last looked,
+   * as auto-merge does after the owner left. It asks only about drafts with an open submission, ten at a time,
+   * and stops after three seconds, also when a draft is in use. A draft that GitHub gives no valid answer for
+   * keeps its recorded state, and opening it shows the reason.
+   * @param {string} token
+   */
+  async refreshSubmitted(token) {
+    const submitted = (await this.store.list()).filter(({ submission }) => submission?.state === 'open' && submission.pr);
+    if (!submitted.length) return;
+    const deadline = AbortSignal.timeout(3_000);
+    const github = this.client(token, deadline);
+    const refresh = async () => {
+      while (submitted.length && !deadline.aborted) {
+        await Promise.allSettled(submitted.splice(0, 10).map(({ id }) => this.store.lock(id, async () => {
+          const draft = await this.store.get(id);
+          if (draft) await this.#refresh(github, draft);
+        })));
+      }
+    };
+    await Promise.race([refresh(), new Promise((resolve) => deadline.addEventListener('abort', resolve))]);
   }
 
   /** @param {GitHub} github @param {import('./drafts.js').Draft} stored */

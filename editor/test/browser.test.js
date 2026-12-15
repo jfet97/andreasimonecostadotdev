@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
-import { readArticle } from '../server/article.js';
-import { legacy, legacyFile, owner, publishedIndex, startEditor } from './harness.js';
+import { articleFile, readArticle } from '../server/article.js';
+import { article, legacy, legacyFile, owner, publishedIndex, startEditor } from './harness.js';
 
 /** @type {Awaited<ReturnType<typeof startEditor>>} */
 let editor;
@@ -195,7 +195,7 @@ test('Edit opens a published article in a private draft, and the same draft the 
   assert.equal(editor.github.writes.length, writes, 'nothing went to GitHub');
 
   await page.locator('#draft-view a.back').click();
-  await page.locator('#drafts li', { hasText: 'edit of a published article' }).waitFor();
+  await published.filter({ hasText: 'Che diamine è un mapped type omomorfo?' }).getByText('Unpublished changes').waitFor();
   await page.getByRole('button', { name: 'Edit Che diamine è un mapped type omomorfo?' }).click();
   await page.waitForURL(new RegExp(`#/drafts/${id}$`));
   assert.equal(await page.locator('#body').inputValue(), body, 'the same draft opens with its text');
@@ -206,6 +206,281 @@ test('Edit opens a published article in a private draft, and the same draft the 
   })).status);
   assert.equal(refused, 422);
   await context.close();
+});
+
+/**
+ * The list page with more articles on the site: how the page is opened, and what it says about one article.
+ * @param {import('playwright').Page} page @param {string} title
+ */
+function listPage(page, title) {
+  const row = page.locator('#published li', { hasText: title });
+  const line = async (/** @type {import('playwright').Locator} */ locator) => (await locator.allTextContents()).map((text) => text.replace(/,? edited .*/, ''));
+  return {
+    row,
+    /** Runs an action that opens the list, and waits until both lists show the answers. @param {() => Promise<unknown>} action */
+    async after(action) {
+      const answer = page.waitForResponse('**/editor/api/published');
+      await action();
+      await (await answer).finished();
+      await page.locator('#published-state', { hasText: /on the site|could not be loaded/ }).waitFor();
+    },
+    back: () => page.locator('#draft-view a.back').click(),
+    /** What each list says about the article: its drafts, its rows, and the private copies in them. */
+    says: async () => ({
+      drafts: await line(page.locator('#drafts li', { hasText: title }).locator('a > span')),
+      rows: await row.count(),
+      copies: await line(row.locator('.private-copy > span')),
+    }),
+  };
+}
+
+/** Serves the site's index with more entries. @param {{ title: string, lang: string, path: string, source: string }[]} posts */
+function serve(posts) {
+  const index = JSON.stringify({ posts: [...publishedIndex.posts, ...posts.map((post) => ({ date: '2024-07-17', ...post }))] });
+  editor.site.handler = (_req, res) => void res.writeHead(200, { 'Content-Type': 'application/json' }).end(index);
+}
+
+test('a published article stays in its row: as it was when only opened, and with its private changes when it has some', async () => {
+  const source = 'Parsing raw data with existential types.en.md';
+  const title = 'Parsing raw data with existential types';
+  const path = '/posts/parsing-raw-data-with-existential-types/';
+  editor.github.push('main', { [`content/posts/${source}`]: legacyFile(source) });
+  serve([{ title, lang: 'en', path, source }]);
+  const { context, page } = await signedIn();
+  try {
+    const { row, after, back, says } = listPage(page, title);
+    const normal = { drafts: [], rows: 1, copies: [] };
+    const draft = page.waitForURL.bind(page, /#\/drafts\/[0-9a-f]{16}$/);
+    await after(() => page.reload());
+    assert.deepEqual(await says(), normal);
+
+    // opened from the list, then from the Edit link of its page on the site, and left without a change
+    for (const open of [() => row.getByRole('button', { name: 'Edit' }).click(), () => page.goto(`${editor.origin}/editor/#/edit?path=${encodeURIComponent(path)}`)]) {
+      await open();
+      await draft();
+      await page.locator('#publish-state', { hasText: 'Published.' }).waitFor();
+      await after(back);
+      assert.deepEqual(await says(), normal);
+      assert.equal(await row.getByRole('button', { name: 'Edit' }).count(), 1);
+    }
+
+    // a saved change is private until it is published: its row says so and opens it again
+    await row.getByRole('button', { name: 'Edit' }).click();
+    await draft();
+    const address = page.url();
+    const description = page.locator('#description');
+    await page.locator('#details summary').click();
+    const original = await description.inputValue();
+    await description.fill('Private words.');
+    await after(back);
+    const changed = { drafts: [], rows: 1, copies: ['Unpublished changes'] };
+    assert.deepEqual(await says(), changed);
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'the row fits a phone');
+
+    // without the site's list, or when the site does not list the article, the draft stays within reach
+    editor.site.handler = (_req, res) => void res.writeHead(503).end();
+    await after(() => page.reload());
+    const within = { drafts: ['English, edit of a published article, unpublished changes'], rows: 0, copies: [] };
+    assert.deepEqual(await says(), within);
+    serve([]);
+    await after(() => page.locator('#published-retry').click());
+    assert.deepEqual(await says(), within);
+    serve([{ title, lang: 'it', path: `/it${path}`, source }]);
+    await after(() => page.reload());
+    assert.deepEqual(await says(), { ...within, rows: 1 }, 'an article in another language is another article');
+    editor.site.handler = (_req, res) => void res.writeHead(503).end();
+    await after(() => page.reload());
+    serve([{ title: 'A new title on the site', lang: 'en', path, source }]);
+    await after(() => page.locator('#published-retry').click());
+    assert.deepEqual(await says(), { drafts: [], rows: 0, copies: [] });
+    assert.equal(await page.locator('#published li', { hasText: 'A new title on the site' }).getByText('Unpublished changes').count(), 1, 'the file matches, not the title');
+    serve([{ title, lang: 'en', path, source }]);
+    await after(() => page.reload());
+
+    // GitHub is not needed to resume, and the original text clears the status
+    await page.route('**/editor/api/published/edit', (route) => route.abort());
+    await row.getByRole('link', { name: `Resume ${title}` }).click();
+    await page.waitForURL(address);
+    await page.locator('#details summary').click();
+    assert.equal(await description.inputValue(), 'Private words.');
+    await description.fill(original);
+    await after(back);
+    assert.deepEqual(await says(), normal);
+
+    // the drafts fail apart: the articles still show, and nothing claims that there are no drafts
+    await page.route('**/editor/api/drafts', (route) => route.abort());
+    await after(() => page.reload());
+    assert.deepEqual(await says(), normal);
+    assert.equal(await page.locator('#list-empty').isVisible(), false);
+    assert.equal(await page.locator('#error').isVisible(), true);
+  } finally {
+    editor.site.handler = null;
+    await context.close();
+  }
+});
+
+test('each private copy of a published article stays within reach, through a pull request and a change on main', async () => {
+  const { github } = editor;
+  const source = 'What type parameters really are.en.md';
+  const title = 'What type parameters really are';
+  const entry = { title, lang: 'en', path: '/posts/what-type-parameters-really-are/', source };
+  github.push('main', { [`content/posts/${source}`]: legacyFile(source) });
+  serve([entry]);
+  const { context, page } = await signedIn();
+  const client = editor.client();
+  await client.signIn(owner.login);
+  const open = async () => (await client.json('/editor/api/published/edit', { method: 'POST', body: { source } })).data.draft;
+  /** @param {any} draft @param {object} changes */
+  const save = async (draft, changes) => (await client.json(`/editor/api/drafts/${draft.id}`, { method: 'PUT', body: { revision: draft.revision, fields: { ...draft.fields, ...changes } } })).data.draft;
+  const publish = async (/** @type {any} */ draft) => (await client.json(`/editor/api/drafts/${draft.id}/publish`, { method: 'POST', body: { revision: draft.revision } })).data.pull.number;
+  try {
+    // main changes under a draft with changes: Edit starts a second copy, and the first one keeps its line
+    const first = await save(await open(), { description: 'From the first copy.' });
+    github.push('main', { [`content/posts/${source}`]: `${legacyFile(source)}\nChanged on GitHub.\n` });
+    const second = await open();
+    assert.notEqual(second.id, first.id);
+    const list = listPage(page, title);
+    await list.after(() => page.reload());
+    assert.deepEqual(await list.says(), { drafts: [], rows: 1, copies: ['Unpublished changes'] });
+    assert.equal(await list.row.locator('.private-copy a').getAttribute('href'), `#/drafts/${first.id}`);
+
+    // the second copy goes to a pull request, then gets newer words
+    const sent = await save(second, { description: 'From the second copy.' });
+    const number = await publish(sent);
+    await list.after(() => page.reload());
+    assert.deepEqual(await list.says(), { drafts: [], rows: 1, copies: [`Submitted in pull request #${number}`, 'Unpublished changes'] });
+    await save(sent, { description: 'Newer words.' });
+    await list.after(() => page.reload());
+    assert.deepEqual((await list.says()).copies, [`Submitted in pull request #${number}, with newer private changes`, 'Unpublished changes']);
+
+    // a new article that merges after the owner left its draft, with newer private words: the next visit finds it in its row
+    const created = (await client.json('/editor/api/drafts', { method: 'POST' })).data.draft;
+    const fields = article({ title: 'Fresh from the editor', slug: 'fresh-from-the-editor' });
+    const submitted = await save({ ...created, fields }, {});
+    const pull = await publish(submitted);
+    const fresh = listPage(page, fields.title);
+    await fresh.after(() => page.reload());
+    assert.deepEqual(await fresh.says(), { drafts: [`English, submitted in pull request #${pull}`], rows: 0, copies: [] });
+    await page.locator('#drafts li', { hasText: fields.title }).locator('a').click();
+    await page.locator('#publish-state', { hasText: 'Checks are running' }).waitFor();
+    await fresh.after(fresh.back);
+    await page.goto('about:blank');
+    await save(submitted, { body: 'Newer words.' });
+    github.merge(pull);
+    serve([entry, { title: fields.title, lang: 'en', path: `/posts/${fields.slug}/`, source: `${fields.slug}.en.md` }]);
+    await fresh.after(() => page.goto(`${editor.origin}/editor/`));
+    assert.deepEqual(await fresh.says(), { drafts: [], rows: 1, copies: ['Unpublished changes'] });
+    await fresh.row.getByRole('link', { name: 'Resume' }).click();
+    await page.locator('#publish-state', { hasText: 'Merged' }).waitFor();
+    assert.equal(await page.locator('#body').inputValue(), 'Newer words.');
+    await page.locator('#body').fill(fields.body);
+    await fresh.after(fresh.back);
+    assert.deepEqual(await fresh.says(), { drafts: [], rows: 1, copies: [] }, 'the article on the site as it was published');
+
+    // a draft from an older editor has no recorded version: its row says only what is known, until the draft is opened
+    const file = join(editor.folder, 'data', 'drafts', `${created.id}.json`);
+    const { upstream, ...older } = JSON.parse(await readFile(file, 'utf8'));
+    delete older.published.blob;
+    await writeFile(file, JSON.stringify(older));
+    await fresh.after(() => page.reload());
+    assert.deepEqual(await fresh.says(), { drafts: [], rows: 1, copies: ['Possible unpublished changes'] });
+    await fresh.row.getByRole('link', { name: 'Resume' }).click();
+    await page.locator('#publish-state', { hasText: 'Merged' }).waitFor();
+    await fresh.after(fresh.back);
+    assert.deepEqual(await fresh.says(), { drafts: [], rows: 1, copies: [] });
+
+    serve([entry]);
+    await fresh.after(() => page.reload());
+    assert.deepEqual(await fresh.says(), { drafts: ['English, published, no unpublished changes'], rows: 0, copies: [] }, 'the site does not list it yet');
+  } finally {
+    editor.site.handler = null;
+    await context.close();
+  }
+});
+
+test('a first publication stays in Drafts when another change publishes an article in the same file', async () => {
+  const { github } = editor;
+  const title = 'Two articles, one file';
+  const fields = article({ title, slug: 'two-articles-one-file', body: 'Mine.' });
+  const source = `${fields.slug}.en.md`;
+  const { context, page } = await signedIn();
+  const client = editor.client();
+  await client.signIn(owner.login);
+  /** @param {any} draft @param {object} changes */
+  const save = async (draft, changes) => (await client.json(`/editor/api/drafts/${draft.id}`, { method: 'PUT', body: { revision: draft.revision, fields: { ...draft.fields, ...changes } } })).data.draft;
+  try {
+    const mine = await save((await client.json('/editor/api/drafts', { method: 'POST' })).data.draft, fields);
+    const number = (await client.json(`/editor/api/drafts/${mine.id}/publish`, { method: 'POST', body: { revision: mine.revision } })).data.pull.number;
+    github.push('main', { [`content/posts/${source}`]: articleFile({ ...fields, body: 'Theirs.' }).content });
+    serve([{ title, lang: 'en', path: `/posts/${fields.slug}/`, source }]);
+
+    // the same file, language and title, but never a version of the article on the site
+    const { row, after, back, says } = listPage(page, title);
+    await after(() => page.reload());
+    assert.deepEqual(await says(), { drafts: [`English, submitted in pull request #${number}`], rows: 1, copies: [] });
+    await save(mine, { body: 'Mine, again.' });
+    await after(() => page.reload());
+    const newer = `English, submitted in pull request #${number}, with newer private changes`;
+    assert.deepEqual(await says(), { drafts: [newer], rows: 1, copies: [] });
+
+    // Edit opens the article on the site, and its changes go to its own row
+    await row.getByRole('button', { name: 'Edit' }).click();
+    await page.waitForURL(/#\/drafts\/[0-9a-f]{16}$/);
+    assert.ok(!page.url().endsWith(mine.id), 'not the first publication');
+    await page.locator('#publish-state', { hasText: 'Published.' }).waitFor();
+    assert.equal(await page.locator('#body').inputValue(), 'Theirs.\n');
+    await page.locator('#body').fill('Theirs, edited.');
+    await after(back);
+    assert.deepEqual(await says(), { drafts: [newer], rows: 1, copies: ['Unpublished changes'] });
+
+    // the first publication keeps its text, also after someone closes its pull request
+    github.pulls.get(number).state = 'closed';
+    await after(() => page.reload());
+    assert.deepEqual(await says(), { drafts: ['English, private draft'], rows: 1, copies: ['Unpublished changes'] });
+    await page.locator('#drafts li', { hasText: title }).locator('a').click();
+    await page.locator('#publish-state', { hasText: 'was closed without merging' }).waitFor();
+    assert.ok(page.url().endsWith(mine.id));
+    assert.equal(await page.locator('#body').inputValue(), 'Mine, again.');
+  } finally {
+    editor.site.handler = null;
+    await context.close();
+  }
+});
+
+test('a draft keeps its line in the row when someone edited its pull request on GitHub before the merge', async () => {
+  const { github } = editor;
+  const title = 'Merged with other words';
+  const fields = article({ title, slug: 'merged-with-other-words', body: 'Original submitted text.' });
+  const source = `${fields.slug}.en.md`;
+  const path = `content/posts/${source}`;
+  const { context, page } = await signedIn();
+  const client = editor.client();
+  await client.signIn(owner.login);
+  try {
+    const { id } = (await client.json('/editor/api/drafts', { method: 'POST' })).data.draft;
+    const { draft } = (await client.json(`/editor/api/drafts/${id}`, { method: 'PUT', body: { revision: 1, fields } })).data;
+    const number = (await client.json(`/editor/api/drafts/${id}/publish`, { method: 'POST', body: { revision: draft.revision } })).data.pull.number;
+    github.push(`editor/${id}-1`, { [path]: articleFile({ ...fields, body: 'Replacement text edited on GitHub.' }).content });
+    github.merge(number);
+    serve([{ title, lang: 'en', path: `/posts/${fields.slug}/`, source }]);
+
+    const { row, after, back, says } = listPage(page, title);
+    const kept = { drafts: [], rows: 1, copies: ['Unpublished changes'] };
+    await after(() => page.reload());
+    assert.deepEqual(await says(), kept);
+    await row.getByRole('button', { name: 'Edit' }).click();
+    await page.locator('#publish-state', { hasText: 'Published.' }).waitFor();
+    assert.equal(await page.locator('#body').inputValue(), 'Replacement text edited on GitHub.\n');
+    await after(back);
+    assert.deepEqual(await says(), kept);
+    await row.getByRole('link', { name: 'Resume' }).click();
+    await page.waitForURL(new RegExp(`#/drafts/${id}$`));
+    await page.locator('#publish-state', { hasText: 'Publish would undo that change and is blocked' }).waitFor();
+    assert.equal(await page.locator('#body').inputValue(), 'Original submitted text.');
+  } finally {
+    editor.site.handler = null;
+    await context.close();
+  }
 });
 
 test('the preview shows the site\'s cover and text images from the site, in both languages and themes, and asks no other host', { timeout: 240_000 }, async () => {

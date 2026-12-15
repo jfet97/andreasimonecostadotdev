@@ -24,10 +24,11 @@ import { HttpError } from './http.js';
  * @property {Fields} fields
  * @property {string | null} path repository file of the article, fixed by its first submission
  * @property {Submission | null} submission
- * @property {{ revision: number, mergedAt: string } | null} published last merged version
+ * @property {{ revision: number, mergedAt: string, blob?: string } | null} published last merged version, with the Git
+ *   blob ID of the file in that merge when GitHub confirmed it: not always the file that the draft submitted
  * @property {Source | null} [source] the published file that this draft edits, as it was read; it never changes
  * @property {{ sha: string, commit: string } | null} [upstream] the blob that the article file must still have
- *   on the base branch for the next publication: the version this draft read or last merged
+ *   on the base branch for the next publication: the version this draft read or last submitted and merged
  * @typedef {object} Source
  * @property {string} path
  * @property {string} commit the base branch commit it was read from
