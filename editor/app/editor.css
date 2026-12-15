@@ -28,7 +28,7 @@ h1, h2 { margin: 0; font-family: var(--serif); font-weight: 600; line-height: 1.
 h1 { font-size: 1.75rem; }
 h2 { font-size: 1.2rem; }
 a { color: var(--accent); text-underline-offset: .2em; }
-:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
 [hidden] { display: none !important; }
 code { font-family: var(--mono); font-size: .9em; }
 .visually-hidden {
@@ -43,18 +43,25 @@ code { font-family: var(--mono); font-size: .9em; }
 .muted { color: var(--muted); }
 
 button, input, select, textarea { font: inherit; font-size: max(1rem, 1em); color: inherit; }
-button {
+.quiet, .primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 2.75rem;
   min-height: 2.75rem;
-  padding: .5rem 1rem;
-  border: 1px solid var(--rule);
-  border-radius: .4rem;
-  background: var(--surface);
+  border: 1px solid transparent;
+  text-decoration: none;
+  white-space: nowrap;
   cursor: pointer;
 }
+/* as the controls of the site's header */
+.quiet { padding: 0 .65rem; border-radius: .35rem; background: transparent; color: var(--ink); font: 560 .86rem/1.2 var(--sans); }
+.quiet:where(:not(:disabled)):hover { background: var(--surface); color: var(--accent); }
+/* as the main link of the site's homepage */
+.primary { padding: 0 1rem; border-radius: .3rem; background: var(--accent-button); color: var(--on-accent); font: 620 .9rem/1.2 var(--sans); }
+.primary:where(:not(:disabled)):hover { text-decoration: underline; }
+.quiet.danger { border-color: currentColor; color: var(--danger); }
 button:disabled { cursor: progress; opacity: .65; }
-button.primary { border-color: var(--accent-button); background: var(--accent-button); color: var(--on-accent); font-weight: 600; }
-button.quiet { background: transparent; }
-button.danger { color: var(--danger); border-color: currentColor; }
 
 .bar {
   container: bar / inline-size;
@@ -73,28 +80,22 @@ button.danger { color: var(--danger); border-color: currentColor; }
 }
 :root:has(#draft-view:not([hidden])) .bar-inner { max-width: none; }
 .brand { display: inline-flex; align-items: center; min-height: 2.75rem; color: var(--ink); font: 600 1.15rem/1 var(--serif); text-decoration: none; }
-.bar-controls, .account { display: flex; align-items: center; gap: .75rem; min-width: 0; }
-#account { max-width: 12rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#site-link { margin-right: auto; }
+.bar-controls, .account { display: flex; align-items: center; gap: .25rem; min-width: 0; }
+#account { max-width: 12rem; overflow: hidden; font-size: .86rem; text-overflow: ellipsis; white-space: nowrap; }
 /* the theme menu matches the buttons beside it, and still opens the platform's own list */
 .theme-control { position: relative; display: inline-flex; }
-.theme-control select {
-  appearance: none;
-  min-height: 2.75rem;
-  padding: 0 2.25rem 0 1rem;
-  border: 1px solid var(--rule);
-  border-radius: .4rem;
-  background: var(--paper);
-  cursor: pointer;
-}
+.theme-control:hover { color: var(--accent); }
+.theme-control select { appearance: none; padding-right: 1.65rem; }
 .theme-control::after {
   content: '';
   position: absolute;
   top: 50%;
-  right: 1rem;
-  width: .45rem;
-  height: .45rem;
-  border-right: 2px solid currentColor;
-  border-bottom: 2px solid currentColor;
+  right: .7rem;
+  width: .4rem;
+  height: .4rem;
+  border-right: 1px solid currentColor;
+  border-bottom: 1px solid currentColor;
   translate: 0 -70%;
   rotate: 45deg;
   pointer-events: none;
@@ -140,7 +141,7 @@ main { padding: 1rem max(1rem, env(safe-area-inset-left)) 3rem; }
 .draft-source { margin: -.5rem 0 1rem; color: var(--muted); overflow-wrap: anywhere; }
 .panes { display: flex; gap: .5rem; margin-bottom: 1rem; }
 .panes button { flex: 1; }
-.panes button[aria-pressed='true'] { border-color: var(--accent-button); background: var(--accent-button); color: var(--on-accent); }
+.panes button[aria-pressed='true'] { background: var(--accent-button); color: var(--on-accent); }
 .workspace[data-show='write'] .preview,
 .workspace[data-show='preview'] .write { display: none; }
 

@@ -129,7 +129,8 @@ only an address that the site's current `/posts.json` lists, for a `.md` file,
 and opens the same draft as the Edit button of the list. Sign out opens
 `/editor/auth/signout`, which asks first; only its form, a same-origin POST,
 ends the session, and the editor then returns to that page of the site, or to
-its homepage for any other address. The drafts stay.
+its homepage for any other address. The drafts stay. In the other direction,
+Back to site in the editor's header opens the homepage of `EDITOR_SITE_ORIGIN`.
 
 ## Provision
 

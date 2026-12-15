@@ -297,6 +297,77 @@ test('the owner sees Editor and Sign out everywhere, and Edit on articles, besid
   await context.close();
 });
 
+test('Back to site opens the homepage from the list and from a draft, and saves the draft first', async () => {
+  const context = await profile(true);
+  const page = await context.newPage();
+  /** @type {string[]} */
+  const prompts = [];
+  page.on('dialog', (dialog) => { prompts.push(dialog.type()); void dialog.accept(); });
+  const back = page.getByRole('link', { name: 'Back to site' });
+  const home = `${siteOrigin}/`;
+
+  await page.goto(`${editorOrigin}/editor/`);
+  await page.locator('#list-view').waitFor();
+  await answered(page, () => back.click());
+  assert.equal(page.url(), home);
+  assert.deepEqual(visits.at(-1), { path: '/', referer: undefined }, 'the editor tells the site nothing');
+
+  await page.goBack();
+  await page.locator('#new-draft').click();
+  await page.locator('#title').fill('Left for the site');
+  await page.waitForURL(/#\/drafts\/[0-9a-f]{16}$/);
+  const draft = page.url();
+  const body = page.locator('#body');
+  await body.fill('Words typed just before leaving.');
+  await answered(page, () => back.press('Enter'));
+  assert.equal(page.url(), home);
+  await page.goBack();
+  await page.locator('#draft-view').waitFor();
+  assert.equal(page.url(), draft);
+  assert.equal(await body.inputValue(), 'Words typed just before leaving.');
+
+  // a new tab leaves the draft open; in this tab, words that cannot be saved are lost only by choice
+  await page.route('**/editor/api/drafts/*', (route) => route.request().method() === 'PUT' ? route.abort() : route.continue());
+  await body.fill('Words that cannot be saved.');
+  const [tab] = await Promise.all([context.waitForEvent('page'), back.click({ modifiers: ['ControlOrMeta'] })]);
+  await tab.waitForURL(home);
+  await tab.close();
+  assert.equal(await body.inputValue(), 'Words that cannot be saved.');
+  await back.click();
+  await answered(page, () => page.locator('#confirm').getByRole('button', { name: 'Leave and discard' }).click());
+  assert.equal(page.url(), home);
+  assert.deepEqual(prompts, [], 'the browser asks nothing more');
+  await context.close();
+});
+
+test('the editor\'s controls look like the site\'s', async () => {
+  const context = await profile(true);
+  const { page: site } = await visit(context, '/');
+  const page = await context.newPage();
+  await page.goto(`${editorOrigin}/editor/`);
+  await page.locator('#list-view').waitFor();
+  /** @param {import('playwright').Page} on @param {string} selector */
+  const look = async (on, selector) => {
+    const control = on.locator(selector).first();
+    const read = () => control.evaluate((element) => {
+      const style = getComputedStyle(element);
+      return [style.color, style.backgroundColor, style.fontSize, style.fontWeight, style.paddingLeft, style.paddingRight, style.borderRadius, style.textDecorationLine];
+    });
+    await on.mouse.move(0, 0);
+    const still = await read();
+    await control.hover();
+    return { still, hover: await read() };
+  };
+  for (const colorScheme of /** @type {const} */ (['light', 'dark'])) {
+    await site.emulateMedia({ colorScheme });
+    await page.emulateMedia({ colorScheme });
+    for (const [theirs, ours] of [['[data-owner="sign-out"]', '#sign-out'], ['[data-owner="sign-out"]', '#site-link'], ['.theme-control select', '#theme'], ['.action-link', '#new-draft']]) {
+      assert.deepEqual(await look(page, ours), await look(site, theirs), `${ours}, ${colorScheme}`);
+    }
+  }
+  await context.close();
+});
+
 test('Edit opens a private draft of exactly that article, Back returns to it, and the change publishes for review', async () => {
   const { github } = editor;
   const context = await profile(true);
