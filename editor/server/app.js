@@ -5,7 +5,7 @@ import { extname } from 'node:path';
 import { draftFile, problems } from './article.js';
 import { Auth, loginCookie, sessionCookie } from './auth.js';
 import { DraftStore } from './drafts.js';
-import { GitHubError, Publisher } from './github.js';
+import { GitHubError, Publisher, hasChanges } from './github.js';
 import { HttpError, cookie, cookies, documentCsp, escapeHtml, readForm, readJson, send, sendJson } from './http.js';
 import { PreviewError, Previewer, siteImages } from './preview.js';
 import { publishedArticles, publishedPage, publishedSource } from './published.js';
@@ -120,6 +120,8 @@ const summary = (draft) => ({
   title: draft.fields.title,
   lang: draft.fields.lang,
   updatedAt: draft.updatedAt,
+  path: draft.path,
+  changed: hasChanges(draft),
   submission: draft.submission && { state: draft.submission.state, pr: draft.submission.pr, url: draft.submission.prUrl },
   published: Boolean(draft.published),
   editing: Boolean(draft.source),

@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { readArticle } from './article.js';
+import { draftFile, readArticle } from './article.js';
 import { fixedPathMessage } from './drafts.js';
 import { HttpError } from './http.js';
 
@@ -119,6 +119,25 @@ export const blobSha = (/** @type {string} */ content) => {
   const bytes = Buffer.from(content, 'utf8');
   return createHash('sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex');
 };
+
+/**
+ * Whether a draft has changes that the editor did not submit or publish: its file compared with the one in its
+ * open pull request, or else with the published version that it read or last merged. It asks GitHub nothing.
+ * Null when the editor has no record of that version.
+ * @param {import('./drafts.js').Draft} draft @returns {boolean | null}
+ */
+export function hasChanges(draft) {
+  const { submission, upstream } = draft;
+  const version = submission?.state === 'open' && submission.pr ? submission.blob : upstream?.sha;
+  if (!version) return null;
+  try {
+    return blobSha(draftFile(draft).content) !== version;
+  } catch (error) {
+    // details that cannot be written to the file yet, such as an empty date, were never published
+    if (error instanceof HttpError) return true;
+    throw error;
+  }
+}
 
 /**
  * The outcome of one named GitHub Actions job on a commit, from its latest run. A check with

@@ -829,6 +829,64 @@ describe('editing published articles', () => {
     assert.equal(github.writes.length, writes, 'opening and saving write nothing to GitHub');
   });
 
+  test('the drafts list tells which drafts have unpublished changes, without asking GitHub', async () => {
+    const { github } = editor;
+    const client = editor.client();
+    await client.signIn(owner.login);
+    const name = 'Parsing raw data with existential types.en.md';
+    list([name]);
+    /** What the list says about a draft, while GitHub and the site cannot be reached. @param {string} id */
+    const listed = async (id) => {
+      const { fetch } = globalThis;
+      globalThis.fetch = () => Promise.reject(new Error('The list asked another server.'));
+      try {
+        const { drafts } = (await client.json('/editor/api/drafts')).data;
+        const { path, changed, submission } = drafts.find((/** @type {{ id: string }} */ item) => item.id === id);
+        return { path, changed, pr: submission?.state === 'open' ? submission.pr : undefined };
+      } finally {
+        globalThis.fetch = fetch;
+      }
+    };
+    const opened = (await open(client, name)).data.draft;
+    const path = `content/posts/${name}`;
+    assert.deepEqual(await listed(opened.id), { path, changed: false, pr: undefined }, 'opening it changes nothing');
+
+    // every autosaved change counts, and going back to the published text clears it
+    let draft = (await save(client, opened, { description: 'Private.' })).data.draft;
+    assert.equal((await listed(draft.id)).changed, true);
+    draft = (await save(client, draft, { date: '' })).data.draft;
+    assert.equal((await listed(draft.id)).changed, true, 'a detail that cannot be published yet');
+    draft = (await save(client, draft, opened.fields)).data.draft;
+    assert.equal(draft.revision, 4);
+    assert.equal((await listed(draft.id)).changed, false);
+
+    // an open pull request: only what it does not have is a private change
+    draft = (await save(client, draft, { description: 'Submitted.' })).data.draft;
+    const number = (await publish(client, draft)).data.pull.number;
+    assert.deepEqual(await listed(draft.id), { path, changed: false, pr: number });
+    draft = (await save(client, draft, { description: 'Newer.' })).data.draft;
+    assert.deepEqual(await listed(draft.id), { path, changed: true, pr: number });
+
+    // after the merge, the merged version is the published one
+    github.merge(number);
+    assert.equal((await client.json(`/editor/api/drafts/${draft.id}/status`)).data.state, 'merged');
+    assert.deepEqual(await listed(draft.id), { path, changed: true, pr: undefined });
+    draft = (await save(client, draft, { description: 'Submitted.' })).data.draft;
+    assert.equal((await listed(draft.id)).changed, false);
+    draft = (await save(client, draft, opened.fields)).data.draft;
+    assert.equal((await listed(draft.id)).changed, true, 'the text from before the merge is a change now');
+
+    // a publication that stopped before its pull request, then a draft without a recorded version: the list does not guess
+    const file = join(editor.folder, 'data', 'drafts', `${draft.id}.json`);
+    const { upstream, ...record } = JSON.parse(await readFile(file, 'utf8'));
+    await writeFile(file, JSON.stringify({ ...record, upstream, submission: { seq: 2, branch: `editor/${draft.id}-2`, state: 'open', blob: blobSha(opened.source.content) } }));
+    assert.deepEqual(await listed(draft.id), { path, changed: true, pr: undefined });
+    await writeFile(file, JSON.stringify(record));
+    assert.equal((await listed(draft.id)).changed, null);
+    const fresh = await newDraft(client, article({ title: opened.fields.title, slug: opened.fields.slug }));
+    assert.deepEqual(await listed(fresh.id), { path: null, changed: null, pr: undefined }, 'a new draft with the same title and slug is not an edit');
+  });
+
   test('publishes only the historical file, with every other line kept, and starts later edits from the merge', async () => {
     const { github } = editor;
     const client = editor.client();

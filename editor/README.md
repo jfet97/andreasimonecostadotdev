@@ -85,6 +85,20 @@ file, on `EDITOR_SITE_ORIGIN`, with a time and size limit and without following
 redirects, and links only to pages on that origin. If the site cannot be
 reached, the list says so and offers a retry; drafts keep working.
 
+**Which list.** A draft of an article that the site lists belongs to the
+article's row there, matched by file and language. The row shows what is not
+published yet, such as "Unpublished changes", with a Resume link for each such
+draft, so a draft that became outdated stays within reach next to a newer one.
+A draft without changes, such as an article that was only opened, shows nothing:
+it stays stored, and Edit opens it again while `main` has the same version. To
+tell, the editor compares the file that the draft would publish with the blob ID
+it recorded: the one in its open pull request, or else the one it read or last
+merged. This asks GitHub nothing, so a pull request that merged since then shows
+as submitted until its draft is opened. A draft from an older editor may have no
+blob ID and then shows "Possible unpublished changes". Drafts lists all the
+others: new drafts, and any draft whose article the site does not list, or while
+the site's list cannot be loaded.
+
 **Editing published articles.** Each Markdown article in the list has an Edit
 button. The editor accepts only a file name that the site's current
 `/posts.json` lists: a `.md` name in `content/posts`, with no folder. It reads
