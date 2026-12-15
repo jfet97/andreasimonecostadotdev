@@ -23,6 +23,15 @@ flowchart LR
 const answer: number = 42;
 \`\`\`
 
+\`\`\`ocaml
+let[@tail_mod_cons] rec reject (Cons cons_r : _ cons) value =
+  if cons_r.value != value then
+    match cons_r.next with
+    | S Nil -> raise_notrace Not_found
+    | S (Cons _ as cons) -> reject cons value
+  else cons_r.next
+\`\`\`
+
 <script>window.parent.document.title = 'escaped';</script>
 `;
 
@@ -61,6 +70,10 @@ test('the preview is the site article page, with diagrams and highlighted code, 
   assert.match(html, /<img class="mermaid-dark" src="data:image\/svg\+xml,/);
   assert.match(html, /<pre class="astro-code[^"]*"[^>]*data-language="ts">/);
   assert.match(html, /--shiki-dark:/);
+  // the OCaml grammar used to leave the entire body in the default color
+  for (const token of ['reject', 'if', 'match', 'else']) {
+    assert.match(html, new RegExp(`>\\s*${token}</span>`), `highlighted OCaml token: ${token}`);
+  }
 
   const stylesheet = /<link rel="stylesheet" href="(\/editor\/preview\/_astro\/[^"]+\.css)">/.exec(html);
   assert.ok(stylesheet, 'the page links the site stylesheet');
