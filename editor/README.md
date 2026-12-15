@@ -121,8 +121,9 @@ cookie. The session cookie stays on the editor's host, so the site's scripts,
 comment scripts included, learn only that answer. A page shows Login first and
 switches only on a clear yes; an error, a timeout or any other answer keeps
 Login, and a page restored from the back-forward cache asks again. For the
-owner, the page of a published Markdown article shows Edit and Sign out
-(Modifica and Esci in Italian), and every other page shows Sign out only.
+owner, every page shows Editor and Sign out (Esci in Italian) instead, and the
+page of a published Markdown article also shows Edit (Modifica). Editor opens
+the list page through the site's `/editor/` redirect, as Login does.
 Edit opens `/editor/#/edit?path=<address of the article>`: the editor accepts
 only an address that the site's current `/posts.json` lists, for a `.md` file,
 and opens the same draft as the Edit button of the list. Sign out opens
