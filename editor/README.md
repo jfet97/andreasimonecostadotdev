@@ -61,8 +61,9 @@ has accepted its token once. When GitHub does not answer, the editor says so and
 asks again at the next request. An old file that stayed on the disk is therefore
 useless once GitHub refuses the token. Signing out asks GitHub to revoke it, but
 does not check that this worked: if it did not, the token stays valid until it
-expires. A sign-in that has not finished is held only in memory, so it must
-start again after a restart.
+expires. Signing out never waits for GitHub to confirm the session. A sign-in
+that has not finished is held only in memory, so it must start again after a
+restart.
 
 **Drafts.** Each draft is a JSON file in `EDITOR_DATA_DIR` (folder mode 0700,
 file mode 0600). Saves carry a revision number, so two tabs cannot overwrite

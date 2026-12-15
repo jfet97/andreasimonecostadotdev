@@ -222,6 +222,115 @@ test('after a restart, GitHub must confirm a session once before it opens anythi
   assert.equal(await exists(file), false);
 });
 
+/** The two ways to sign out: from the editor, and from the public site's confirmation page. @type {[string, (client: import('./harness.js').Client) => ReturnType<import('./harness.js').Client['fetch']>, number][]} */
+const signOuts = [
+  ['logout', signOut, 200],
+  ['signout', (client) => client.fetch('/editor/auth/signout', { method: 'POST', body: new URLSearchParams({ return: '/' }) }), 303],
+];
+/** Fails instead of waiting for an answer that does not come. @template T @param {Promise<T>} answer @returns {Promise<T>} */
+const soon = (answer) => Promise.race([answer, new Promise((_resolve, reject) => setTimeout(() => reject(new Error('no answer')), 2_000).unref())]);
+
+test('signing out after a restart does not wait for GitHub, and no later request uses the session', async () => {
+  for (const [name, out, status] of signOuts) {
+    // with and without an earlier request that already waits for GitHub's answer
+    for (const earlier of [false, true]) {
+      const client = await signIn();
+      const copy = copied(client);
+      const create = () => copied(client).fetch('/editor/api/drafts', { method: 'POST' });
+      await editor.restart();
+      /** @type {PromiseWithResolvers<void>} */
+      const release = Promise.withResolvers();
+      /** @type {Record<string, PromiseWithResolvers<void>>} */
+      const reached = { user: Promise.withResolvers(), revocation: Promise.withResolvers() };
+      intercept((url, options) => {
+        const kind = url.endsWith('/user') ? 'user' : url.includes('/applications/') ? 'revocation' : '';
+        if (!kind) return undefined;
+        reached[kind].resolve();
+        return release.promise.then(() => fetch(url, options));
+      });
+      try {
+        const first = earlier ? create() : undefined;
+        if (first) await soon(reached.user.promise);
+        const answer = out(client);
+        await soon(reached.revocation.promise);
+        const later = await soon(create());
+        assert.equal(later.status, 401, name);
+        // the disk does not wait for GitHub either
+        await soon((async () => { while (await exists(file)) await new Promise((resolve) => setTimeout(resolve, 5)); })());
+        release.resolve();
+        const done = await answer;
+        assert.equal(done.status, status, name);
+        assert.equal(client.jar.has(cookieName), false);
+        if (first) assert.equal((await first).status, 401, 'the request from before gets nothing');
+      } finally {
+        release.resolve();
+      }
+      globalThis.fetch = fetch;
+      await editor.restart();
+      assert.equal(await works(copy), false);
+      assert.deepEqual(await readdir(join(editor.folder, 'data', 'drafts')), [], 'no draft was made');
+    }
+  }
+});
+
+test('signing out after a restart reports a disk that accepts no change, whatever GitHub says', { skip: asRoot }, async () => {
+  const folder = join(editor.folder, 'data');
+  for (const [name, out] of signOuts) {
+    for (const answer of [refusal, () => new Response('{}', { status: 500 })]) {
+      const client = await signIn();
+      await editor.restart();
+      intercept((url) => (url.endsWith('/user') ? answer() : undefined));
+      await chmod(folder, 0o500);
+      try {
+        const refused = await out(client);
+        assert.equal(refused.status, 500, name);
+        assert.match(await refused.text(), /could not delete the saved session/);
+        assert.equal(client.jar.has(cookieName), false);
+        assert.equal(await works(client), false);
+      } finally {
+        await chmod(folder, 0o700);
+        globalThis.fetch = fetch;
+      }
+    }
+  }
+});
+
+test('a session that ends while GitHub confirms it opens nothing', async (t) => {
+  let start = Date.now();
+  t.mock.timers.enable({ apis: ['Date'], now: start });
+  for (const answer of [() => Response.json({ id: owner.id, login: owner.login }), () => new Response('{}', { status: 500 })]) {
+    const client = await signIn();
+    const end = start + 8 * 60 * 60_000 - 60_000;
+    t.mock.timers.setTime(end - 1);
+    await editor.restart();
+    /** @type {PromiseWithResolvers<void>} */
+    const asked = Promise.withResolvers();
+    /** @type {PromiseWithResolvers<void>} */
+    const release = Promise.withResolvers();
+    intercept((url) => {
+      if (!url.endsWith('/user')) return undefined;
+      asked.resolve();
+      return release.promise.then(answer);
+    });
+    const created = client.fetch('/editor/api/drafts', { method: 'POST' });
+    await soon(asked.promise);
+    t.mock.timers.setTime(end);
+    release.resolve();
+    assert.equal((await created).status, 401);
+    assert.equal(client.jar.has(cookieName), false);
+    assert.equal(await exists(file), false);
+    assert.deepEqual(await readdir(join(editor.folder, 'data', 'drafts')), []);
+
+    // a clock that goes back does not bring it back
+    globalThis.fetch = fetch;
+    t.mock.timers.setTime(end - 1);
+    await editor.restart();
+    assert.equal(await works(client), false);
+    start = end;
+    t.mock.timers.setTime(start);
+  }
+});
+
 test('the drafts list ends a session whose token GitHub rejects, without waiting for its other answers', async () => {
   const client = await signIn();
   const numbers = [];

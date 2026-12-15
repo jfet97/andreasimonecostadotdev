@@ -157,6 +157,11 @@ export class Auth {
     }
   }
 
+  /** Whether a cookie names a session, also one that GitHub has not confirmed. @param {string | undefined} id */
+  has(id) {
+    return id !== undefined && this.#sessions.has(id);
+  }
+
   /**
    * The session that a cookie names. One from the disk works only after GitHub accepted its token once in this
    * process: it may have ended while the disk accepted no change, or come back with an old copy of the file.
@@ -180,7 +185,8 @@ export class Auth {
   /** Asks GitHub about a session from the disk. @param {string} id @param {Session} session @returns {ReturnType<Auth['session']>} */
   async #confirm(id, session) {
     const { status, user } = await this.#user(session.token).catch(() => ({ status: 0, user: null }));
-    if (status === 401 || (user && user.id !== this.config.ownerId)) await this.end(id);
+    // it may have reached its end while GitHub answered
+    if (status === 401 || (user && user.id !== this.config.ownerId) || session.expiresAt <= Date.now()) await this.end(id);
     else if (user) this.#restored.delete(session);
     else this.#restored.set(session, null);
     // signing out may have ended it meanwhile

@@ -187,6 +187,18 @@ export async function createEditor(config) {
     if (method !== 'GET' && req.headers.origin !== config.origin) throw new HttpError(403, 'Cross-origin request refused.');
 
     const jar = cookies(req);
+    // before the session check, which may wait for GitHub: no later request may use the session meanwhile
+    if (path === '/editor/auth/signout' && method === 'POST') {
+      const page = sitePage((await readForm(req)).get('return'));
+      if (!(await auth.signOut(jar.get(sessionCookie)))) return sendSignIn(res, 500, keptSession, endSession);
+      return send(res, 303, { Location: `${config.siteOrigin}${page}`, 'Set-Cookie': endSession });
+    }
+    if (path === '/editor/auth/logout' && method === 'POST' && auth.has(jar.get(sessionCookie))) {
+      const lasts = await auth.signOut(jar.get(sessionCookie));
+      // only the editor's own cookies: other sites under the same domain keep theirs
+      return sendJson(res, lasts ? 200 : 500, lasts ? { ok: true } : { error: keptSession }, { 'Set-Cookie': endSession });
+    }
+
     const session = await auth.session(jar.get(sessionCookie));
     // the cookie of a session that ended; not the sign-in cookie, which another tab may be using
     const ended = session === undefined && jar.has(sessionCookie) ? [forgetSession] : [];
@@ -229,20 +241,8 @@ export async function createEditor(config) {
         'Referrer-Policy': 'same-origin',
       }, signOutPage(session !== undefined, sitePage(url.searchParams.get('return')), config.siteOrigin));
     }
-    if (path === '/editor/auth/signout' && method === 'POST') {
-      const page = sitePage((await readForm(req)).get('return'));
-      if (!(await auth.signOut(jar.get(sessionCookie)))) return sendSignIn(res, 500, keptSession, endSession);
-      return send(res, 303, { Location: `${config.siteOrigin}${page}`, 'Set-Cookie': endSession });
-    }
 
     if (session === undefined) return sendJson(res, 401, { error: 'Sign in to use the editor.' }, { 'Set-Cookie': ended });
-
-    if (path === '/editor/auth/logout' && method === 'POST') {
-      const lasts = await auth.signOut(jar.get(sessionCookie));
-      // only the editor's own cookies: other sites under the same domain keep theirs
-      return sendJson(res, lasts ? 200 : 500, lasts ? { ok: true } : { error: keptSession }, { 'Set-Cookie': endSession });
-    }
-
     if (!session) throw new HttpError(503, unconfirmed);
 
     const asset = /^\/editor\/assets\/([\w.-]+)$/.exec(path);
