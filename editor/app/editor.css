@@ -139,8 +139,8 @@ main { padding: 1rem max(1rem, env(safe-area-inset-left)) 3rem; }
 .private-copy > span { color: var(--accent); font-weight: 600; }
 .private-copy > a { flex: none; }
 
-.draft-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: .5rem 1rem; margin-bottom: 1rem; }
-.draft-head p { margin: 0; }
+.draft-head { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem; margin-bottom: 1rem; }
+.draft-head p { margin: 0 auto 0 0; font-size: .875rem; }
 .draft-source { margin: -.5rem 0 1rem; color: var(--muted); overflow-wrap: anywhere; }
 #toggle-preview { display: none; }
 .panes { display: flex; gap: .5rem; margin-bottom: 1rem; }
@@ -197,6 +197,7 @@ dialog p { margin-block: .75rem 1.25rem; }
 /* side by side on wide screens: no pane switch */
 @media (min-width: 64rem) {
   .panes { display: none; }
+  .draft-head { min-height: 2.75rem; }
   #toggle-preview { display: inline-flex; }
   .workspace.preview-hidden { grid-template-columns: minmax(0, 1fr); }
   .workspace { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); gap: 1.5rem; align-items: start; }
