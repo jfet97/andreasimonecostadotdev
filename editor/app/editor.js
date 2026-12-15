@@ -678,8 +678,14 @@ element('site-link').addEventListener('click', async (event) => {
 
 element('sign-out').addEventListener('click', async () => {
   if (!(await leaveDraft())) return;
-  await api('/auth/logout', { method: 'POST' }).catch(() => {});
-  location.assign('/editor/');
+  const signInPage = () => location.assign('/editor/');
+  try {
+    await api('/auth/logout', { method: 'POST' });
+  } catch (error) {
+    // the editor could not make the sign-out last, or did not answer
+    if (error instanceof ApiError && error.status >= 500) return report(error, { label: 'Open the sign-in page', run: signInPage });
+  }
+  signInPage();
 });
 
 api('/api/session').then(({ login }) => {

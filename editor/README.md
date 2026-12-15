@@ -11,9 +11,9 @@ writes to `main`.
 
 ```
 editor origin ──> reverse proxy ──> editor container (Node, no framework)
-                       │                ├─ drafts: JSON files on a private volume
+                       │                ├─ drafts and encrypted sessions: files on a private volume
                        │                ├─ preview: child process, site's Astro build
-                       │                └─ GitHub API: owner's user token, in memory
+                       │                └─ GitHub API: owner's user token, from the session
 site origin ─────────> └──> static site container (unchanged); /editor/ redirects
 ```
 
@@ -31,13 +31,30 @@ site origin ─────────> └──> static site container (uncha
 ID and compares it with `EDITOR_OWNER_ID`. Any other account gets a 403 page,
 and the editor revokes its token at once. A session is an opaque random ID in a
 `__Host-` cookie (`HttpOnly`, `Secure`, `SameSite=Strict`) on the editor's
-origin only. Sessions and tokens live only in memory; a restart signs the owner
-out. Signing out expires only the editor's own cookies. Every route except the
-sign-in and sign-out pages, the session hint and `/healthz` refuses requests
-without a session, including the preview and its assets. The editor refuses
-requests for any host other than the one in `EDITOR_PUBLIC_ORIGIN`, and requests
-that other sites start, except links to its sign-in and sign-out pages and the
-session hint below.
+origin only. Signing out expires only the editor's own cookies. Every route
+except the sign-in and sign-out pages, the session hint and `/healthz` refuses
+requests without a session, including the preview and its assets. The editor
+refuses requests for any host other than the one in `EDITOR_PUBLIC_ORIGIN`, and
+requests that other sites start, except links to its sign-in and sign-out pages
+and the session hint below.
+
+**Sessions.** A session ends a minute before its GitHub token, and after eight
+hours at most. Neither use nor a restart extends it. To keep the owner signed in
+through a restart or a new container, the editor stores the session IDs and
+their GitHub tokens in one file, `sessions` in `EDITOR_DATA_DIR` (mode 0600),
+encrypted and authenticated with AES-256-GCM. The key is never stored: the
+editor derives it (HKDF-SHA256) from the App's client secret, for this purpose
+and for the configured App, owner, editor origin and GitHub origins. If one of
+them changes, or the file is damaged, everyone must sign in again, and the
+editor deletes the file. Someone who can read both the volume and the secret
+file can read the sessions.
+
+Signing out, or a token that GitHub refuses, ends the session at once, and the
+editor answers only after the file on disk no longer has it. If the new file
+cannot be written, the editor deletes the old one, so a restart signs everyone
+out. If that fails too, the editor says that the sign-out may not last. A
+sign-in that has not finished is held only in memory, so it must start again
+after a restart.
 
 **Drafts.** Each draft is a JSON file in `EDITOR_DATA_DIR` (folder mode 0700,
 file mode 0600). Saves carry a revision number, so two tabs cannot overwrite
@@ -232,12 +249,17 @@ Keep the real values out of the repository.
     site build uses it. Without it, the header shows only Login.
 
 To rotate the client secret, generate a new one on the App page, replace the
-file, restart the editor and delete the old secret on GitHub. To remove access
-at once, suspend or delete the App.
+file, restart the editor and delete the old secret on GitHub. This also signs
+every browser out. To do only that, stop the editor, delete `sessions` from the
+volume and start the editor. To remove access at once, suspend or delete the
+App, and sign every browser out.
 
 The container is read-only, runs as uid 1000 without capabilities, and has no
-Docker socket. Drafts live in the `drafts` volume; back it up if drafts matter
-before publication.
+Docker socket. Drafts live in the `drafts` folder of the `drafts` volume; back up
+that folder if drafts matter before publication. Leave the `sessions` file out of
+backups: an old copy could bring back a session that was signed out, until its
+eight hours end. Signing out revokes its GitHub token, so such a session could
+read and change drafts but not publish.
 
 ## Configuration
 
@@ -247,7 +269,7 @@ before publication.
 | `EDITOR_OWNER_ID` | Numeric GitHub user ID of the only account that may sign in. |
 | `EDITOR_GITHUB_CLIENT_ID` | GitHub App client ID. |
 | `EDITOR_GITHUB_CLIENT_SECRET_FILE` | File with the GitHub App client secret. |
-| `EDITOR_DATA_DIR` | Private folder for drafts. |
+| `EDITOR_DATA_DIR` | Private folder for drafts and the encrypted sessions. |
 | `EDITOR_REPOSITORY` | `owner/name` of the site repository. Default: this repository. |
 | `EDITOR_BASE_BRANCH` | Branch that pull requests target. Default: `main`. |
 | `EDITOR_REQUIRED_CHECK` | GitHub Actions job that must pass before a merge. Default: `Verify site`. |

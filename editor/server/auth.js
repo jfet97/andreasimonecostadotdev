@@ -1,4 +1,5 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { SessionFile } from './sessions.js';
 
 export const sessionCookie = '__Host-editor-session';
 export const loginCookie = '__Host-editor-login';
@@ -20,13 +21,14 @@ function same(a, b) {
  * @typedef {object} Session
  * @property {number} userId
  * @property {string} login
- * @property {string} token GitHub user access token, kept only in memory
+ * @property {string} token GitHub user access token, which leaves this process only to GitHub and encrypted to disk
  * @property {number} expiresAt
  */
 
 /**
  * GitHub App user authorization: authorization code with state and PKCE, then a check that the
- * account's immutable numeric ID is the owner's. Sessions are opaque random IDs held in memory.
+ * account's immutable numeric ID is the owner's. Sessions are opaque random IDs, which stay valid through a
+ * restart until their fixed end. A sign-in that has not finished is held only in memory.
  */
 export class Auth {
   /** @type {Map<string, { state: string, verifier: string, expiresAt: number }>} */
@@ -38,6 +40,16 @@ export class Auth {
   constructor(config) {
     this.config = config;
     this.redirectUri = `${config.origin}/editor/auth/callback`;
+    this.file = new SessionFile(config);
+  }
+
+  /** Takes over the sessions of the last process that have not reached their end, and leaves only those on disk. */
+  async init(now = Date.now()) {
+    for (const [id, session] of await this.file.load()) {
+      // an end further away than a new session's means that the clock went back
+      if (session.expiresAt > now && session.expiresAt <= now + sessionLifetime) this.#sessions.set(id, session);
+    }
+    await this.file.save(this.#sessions);
   }
 
   /** Starts a sign-in. The nonce goes in a cookie that ties the callback to this browser. */
@@ -104,6 +116,8 @@ export class Auth {
     while (this.#sessions.size >= maxSessions) this.#sessions.delete(this.#sessions.keys().next().value ?? '');
     const id = token();
     this.#sessions.set(id, { userId: user.id, login: user.login, token: grant.access_token, expiresAt: now + lifetime });
+    // when this fails, the session still works until the next restart
+    await this.file.save(this.#sessions);
     console.info(`Editor sign-in for GitHub user ${user.id}.`);
     return { session: id, login: user.login };
   }
@@ -151,10 +165,20 @@ export class Auth {
     return session;
   }
 
-  /** @param {string | undefined} id */
+  /**
+   * Ends a session: at once in this process, then on disk.
+   * @param {string | undefined} id @returns {Promise<boolean>} false when a restart could bring it back
+   */
   end(id) {
+    if (id && this.#sessions.delete(id)) return this.file.save(this.#sessions);
+    // another request may still be ending it
+    return this.file.saved;
+  }
+
+  /** Ends a session and revokes its GitHub token. @param {string | undefined} id @returns {Promise<boolean>} as for end() */
+  async signOut(id) {
     const session = id ? this.#sessions.get(id) : undefined;
-    if (id) this.#sessions.delete(id);
-    return session;
+    const [ended] = await Promise.all([this.end(id), session && this.revoke(session.token)]);
+    return ended;
   }
 }

@@ -114,6 +114,9 @@ const outcomes = {
   failed: [502, 'GitHub did not complete the sign-in. Try again.'],
 };
 
+const keptSession = 'You are signed out, but the editor could not delete the saved session from its disk. After a restart, a copy of this browser\'s cookie '
+  + 'could work again. Check the disk, then sign in and sign out again.';
+
 /** @param {import('./drafts.js').Draft} draft */
 const summary = (draft) => ({
   id: draft.id,
@@ -134,8 +137,9 @@ const summary = (draft) => ({
 export async function createEditor(config) {
   const store = new DraftStore(config.dataDir);
   const previewer = new Previewer(config.tmpDir);
-  await Promise.all([store.init(), previewer.init()]);
   const auth = new Auth(config);
+  await Promise.all([store.init(), previewer.init()]);
+  await auth.init();
   const publisher = new Publisher({
     store, repository: config.repository, baseBranch: config.baseBranch, apiUrl: config.apiUrl,
     requiredCheck: config.requiredCheck, releaseCheck: config.releaseCheck,
@@ -221,18 +225,16 @@ export async function createEditor(config) {
     }
     if (path === '/editor/auth/signout' && method === 'POST') {
       const page = sitePage((await readForm(req)).get('return'));
-      const ended = auth.end(jar.get(sessionCookie));
-      if (ended) await auth.revoke(ended.token);
+      if (!(await auth.signOut(jar.get(sessionCookie)))) return sendSignIn(res, 500, keptSession, endSession);
       return send(res, 303, { Location: `${config.siteOrigin}${page}`, 'Set-Cookie': endSession });
     }
 
     if (!session) throw new HttpError(401, 'Sign in to use the editor.');
 
     if (path === '/editor/auth/logout' && method === 'POST') {
-      const ended = auth.end(jar.get(sessionCookie));
-      if (ended) await auth.revoke(ended.token);
+      const ended = await auth.signOut(jar.get(sessionCookie));
       // only the editor's own cookies: other sites under the same domain keep theirs
-      return sendJson(res, 200, { ok: true }, { 'Set-Cookie': endSession });
+      return sendJson(res, ended ? 200 : 500, ended ? { ok: true } : { error: keptSession }, { 'Set-Cookie': endSession });
     }
 
     const asset = /^\/editor\/assets\/([\w.-]+)$/.exec(path);
@@ -364,7 +366,7 @@ export async function createEditor(config) {
       if (error instanceof GitHubError) {
         if (error.status === 401) {
           // the token expired or was revoked: end the session so the owner signs in again
-          auth.end(cookies(req).get(sessionCookie));
+          await auth.end(cookies(req).get(sessionCookie));
           return sendJson(res, 401, { error: 'GitHub access ended. Sign in again.' });
         }
         console.error(`GitHub request failed: HTTP ${error.status} ${error.message}`);
