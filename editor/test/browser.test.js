@@ -763,3 +763,43 @@ test('reading continues while a replacement preview builds or waits for images',
   assert.deepEqual(await position(), end);
   await context.close();
 });
+
+for (const phone of [false, true]) {
+  test(`a preview replaced while hidden keeps its position on ${phone ? 'phone' : 'desktop'}`, async () => {
+    const { context, page } = await signedIn();
+    await newDraft(page, 'Hidden preview', 'Initial text.');
+    const url = '**/preview/drafts/**';
+    const pending = Promise.withResolvers();
+    let build = 0;
+    await page.route(url, async (route) => {
+      if (++build === 2) await pending.promise;
+      await route.fulfill({
+        contentType: 'text/html',
+        body: `<!doctype html><details open><summary id="article-contents">Contents</summary></details>
+          <article data-article style="height:4000px">Build ${build}</article>`,
+      });
+    });
+    const button = (/** @type {string} */ name) => page.getByRole('button', { name, exact: true });
+    if (phone) await button('Preview').click();
+    else await page.setViewportSize({ width: 1440, height: 900 });
+    const frame = page.frameLocator('#preview');
+    await frame.getByText('Contents').click();
+    await frame.locator('article').evaluate((node) => node.ownerDocument.defaultView?.scrollTo(0, 700));
+    const started = page.waitForRequest(url);
+    await button('Refresh preview').click();
+    await started;
+    await button(phone ? 'Write' : 'Hide preview').click();
+    pending.resolve(undefined);
+    await page.waitForFunction(() => {
+      const doc = document.querySelector('iframe')?.contentDocument;
+      return doc?.readyState === 'complete' && doc.querySelector('article')?.textContent === 'Build 2';
+    });
+    await button(phone ? 'Preview' : 'Show preview').click();
+    await frame.getByText('Build 3').waitFor();
+    assert.deepEqual(await frame.locator('details').evaluate((node) => ({
+      top: node.ownerDocument.scrollingElement?.scrollTop,
+      open: node.hasAttribute('open'),
+    })), { top: 700, open: false });
+    await context.close();
+  });
+}
