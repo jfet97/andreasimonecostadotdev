@@ -82,6 +82,7 @@ img { max-width: 100%; height: auto; }
   color: var(--ink);
   font: 560 .86rem/1.2 var(--sans);
   text-decoration: none;
+  white-space: nowrap;
 }
 .site-nav a[aria-current] { color: var(--accent); text-decoration: underline; }
 .site-header :where(.site-nav a, .site-controls a, .theme-control select):hover {
@@ -412,12 +413,18 @@ img { max-width: 100%; height: auto; }
   .year-group { grid-template-columns: 1fr; gap: .25rem; }
 }
 
+/* the signed-in owner has more links: the controls wrap as one group instead of leaving the header */
+@media (max-width: 45rem) {
+  .site-header { grid-template-columns: 1fr auto auto; }
+  .site-controls { flex-wrap: wrap; }
+  .language-and-login { display: contents; }
+}
+
 @media (max-width: 38rem) {
   .shell { width: calc(100% - 2rem); }
   .site-header { grid-template-columns: 1fr auto; gap: .6rem; padding-top: 1rem; }
   .site-nav { grid-row: 2; grid-column: 1 / -1; }
-  /* the owner's links stay beside the language link; the theme menu goes under them when they need the room */
-  .site-controls { grid-column: 2; grid-row: 1; flex-wrap: wrap; }
+  .site-controls { grid-column: 2; grid-row: 1; }
   .home-hero { grid-template-columns: minmax(0, 1fr) clamp(2.65rem, 15vw, 5.4rem); gap: 0 .65rem; padding: 2.8rem 0 3rem; }
   .home-hero > div:first-child { display: contents; }
   .home-hero h1 { grid-column: 1; grid-row: 1; font-size: clamp(2rem, 10vw, 4.2rem); letter-spacing: -.062em; }

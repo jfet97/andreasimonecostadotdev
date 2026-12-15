@@ -28,7 +28,7 @@ const feed = localPath(lang, '/index.xml');
 const year = new Date().getUTCFullYear();
 /*
  * The private editor's own origin. With it, the header asks the editor whether its owner is signed in
- * in this browser, and then shows Edit and Sign out instead of Login. Without it, the header shows Login.
+ * in this browser, and then shows the owner's links instead of Login. Without it, the header shows Login.
  */
 const editorSetting = import.meta.env.PUBLIC_EDITOR_ORIGIN;
 const editorOrigin = editorSetting ? new URL(editorSetting).origin : undefined;
@@ -80,6 +80,7 @@ const nav = [
           <a class="language-link" href={alternate ?? localPath(other, '/posts/')} hreflang={other} lang={other} aria-label={languageName[other]}>{other.toUpperCase()}</a>
           <a class="login-link" href="/editor/" rel="nofollow" data-visitor>Login</a>
           {editPath && <a class="login-link" rel="nofollow" data-owner="edit" hidden>{labels.edit}</a>}
+          <a class="login-link" href="/editor/" rel="nofollow" data-owner="editor" hidden>{labels.editor}</a>
           <a class="login-link" rel="nofollow" data-owner="sign-out" hidden>{labels.signOut}</a>
         </div>
         <label class="theme-control" for="site-theme" hidden>
@@ -110,7 +111,7 @@ const nav = [
     <script>
       /*
        * The owner's controls. The editor answers only whether its owner is signed in in this browser; the
-       * page starts as a visitor's, and shows Edit and Sign out only after a clear yes. Any failure keeps
+       * page starts as a visitor's, and shows the owner's links only after a clear yes. Any failure keeps
        * Login. A page restored from the back-forward cache asks again.
        */
       const slot = document.querySelector<HTMLElement>('.language-and-login[data-editor-origin]');

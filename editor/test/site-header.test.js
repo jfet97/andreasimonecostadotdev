@@ -175,7 +175,7 @@ test('a visitor sees Login, and the site learns only that nobody is signed in', 
   const { page, answer } = await visit(context, articles.en.path);
   assert.deepEqual(answer, { signedIn: false });
   assert.deepEqual(await shown(page), ['IT', 'Login']);
-  assert.equal(await page.locator('[data-owner]').count(), 2);
+  assert.equal(await page.locator('[data-owner]').count(), 3);
   assert.equal(await page.evaluate(() => document.cookie), '');
 
   // Login leads to the editor's own sign-in page
@@ -183,9 +183,16 @@ test('a visitor sees Login, and the site learns only that nobody is signed in', 
   await page.waitForURL(`${editorOrigin}/editor/`);
   await page.getByText('Sign in with GitHub').waitFor();
   await context.close();
+
+  // the page itself hides the owner's links, also when its script never asks
+  const plain = await browser.newContext({ javaScriptEnabled: false });
+  const still = await plain.newPage();
+  await still.goto(`${siteOrigin}${articles.en.path}`);
+  assert.deepEqual(await shown(still), ['IT', 'Login']);
+  await plain.close();
 });
 
-test('the owner sees Edit and Sign out on articles and only Sign out elsewhere, beside the language, at phone widths', async () => {
+test('the owner sees Editor and Sign out everywhere, and Edit on articles, beside the language on small screens', async () => {
   const context = await profile(true);
   const cookie = await session(context);
   assert.ok(cookie);
@@ -193,12 +200,12 @@ test('the owner sees Edit and Sign out on articles and only Sign out elsewhere, 
   assert.deepEqual([cookie.httpOnly, cookie.secure, cookie.sameSite], [true, true, 'Strict']);
 
   const pages = /** @type {const} */ ([
-    [articles.en.path, ['IT', 'Edit', 'Sign out']],
-    [articles.it.path, ['EN', 'Modifica', 'Esci']],
-    ['/', ['IT', 'Sign out']],
-    ['/it/', ['EN', 'Esci']],
-    ['/posts/', ['IT', 'Sign out']],
-    ['/it/about-me/', ['EN', 'Esci']],
+    [articles.en.path, ['IT', 'Edit', 'Editor', 'Sign out']],
+    [articles.it.path, ['EN', 'Modifica', 'Editor', 'Esci']],
+    ['/', ['IT', 'Editor', 'Sign out']],
+    ['/it/', ['EN', 'Editor', 'Esci']],
+    ['/posts/', ['IT', 'Editor', 'Sign out']],
+    ['/it/about-me/', ['EN', 'Editor', 'Esci']],
   ]);
   for (const [path, links] of pages) {
     const before = hints.length;
@@ -221,10 +228,11 @@ test('the owner sees Edit and Sign out on articles and only Sign out elsewhere, 
     }
     assert.equal(await page.locator('[data-owner="sign-out"]').getAttribute('href'), `${editorOrigin}/editor/auth/signout?return=${encodeURIComponent(path)}`);
 
-    // the links look like the language link and stay on its row, inside the screen, in both color schemes
+    // the links look like the language link and stay on its row, inside the header, in both color schemes;
+    // only on an article at 320 px does the last one, Sign out, start the next row
     for (const colorScheme of /** @type {const} */ (['light', 'dark'])) {
       await page.emulateMedia({ colorScheme });
-      for (const width of [320, 390]) {
+      for (const width of [320, 390, 640, 768]) {
         await page.setViewportSize({ width, height: 844 });
         const label = `${path} at ${width} px, ${colorScheme}`;
         const layout = await page.evaluate(() => {
@@ -237,6 +245,11 @@ test('the owner sees Edit and Sign out on articles and only Sign out elsewhere, 
             const { left, right, top, bottom } = element.getBoundingClientRect();
             return { left, right, top, bottom };
           };
+          const lines = (/** @type {Element} */ element) => {
+            const range = document.createRange();
+            range.selectNodeContents(element);
+            return range.getClientRects().length;
+          };
           const links = [...document.querySelectorAll('.language-and-login a')].filter((link) => !(/** @type {HTMLElement} */ (link)).hidden);
           return {
             overflow: document.documentElement.scrollWidth - innerWidth,
@@ -244,7 +257,7 @@ test('the owner sees Edit and Sign out on articles and only Sign out elsewhere, 
             header: box(/** @type {Element} */ (document.querySelector('.site-header'))),
             wordmark: box(/** @type {Element} */ (document.querySelector('.wordmark'))),
             theme: { text: 'the theme menu', ...box(/** @type {Element} */ (document.querySelector('.theme-control'))) },
-            links: links.map((link) => ({ text: link.textContent, style: style(link), ...box(link) })),
+            links: links.map((link) => ({ text: link.textContent, lines: lines(link), style: style(link), ...box(link) })),
           };
         });
         assert.ok(layout.overflow <= 0, `${label}: ${layout.overflow} px wider than the screen`);
@@ -252,8 +265,13 @@ test('the owner sees Edit and Sign out on articles and only Sign out elsewhere, 
         let previous = language;
         for (const link of rest) {
           assert.deepEqual(link.style, language.style, `${label}: ${link.text} looks like ${language.text}`);
-          assert.ok(Math.abs(link.top - language.top) < 1 && Math.abs(link.bottom - language.bottom) < 1, `${label}: ${link.text} is beside ${language.text}`);
-          assert.ok(link.left >= previous.right - 0.5, `${label}: ${link.text} follows ${previous.text}`);
+          assert.equal(link.lines, 1, `${label}: ${link.text} is on one line`);
+          if (width === 320 && rest.length === 3 && link === rest[2]) {
+            assert.ok(link.top >= language.bottom, `${label}: ${link.text} is under the other links`);
+          } else {
+            assert.ok(Math.abs(link.top - language.top) < 1, `${label}: ${link.text} is beside ${language.text}`);
+            assert.ok(link.left >= previous.right - 0.5, `${label}: ${link.text} follows ${previous.text}`);
+          }
           previous = link;
         }
         for (const part of [...layout.links, layout.theme]) {
@@ -264,6 +282,18 @@ test('the owner sees Edit and Sign out on articles and only Sign out elsewhere, 
     }
     await page.close();
   }
+
+  // Editor opens the dashboard, from an article too, and starts no draft; Back returns to the page
+  for (const path of ['/', articles.it.path]) {
+    const { page } = await visit(context, path);
+    await page.getByRole('link', { name: 'Editor', exact: true }).click();
+    await page.locator('#list-view').waitFor();
+    assert.equal(page.url(), `${editorOrigin}/editor/`, path);
+    assert.deepEqual(await page.evaluate(async () => (await (await fetch('/editor/api/drafts')).json()).drafts), [], path);
+    await answered(page, () => page.goBack());
+    assert.equal(page.url(), `${siteOrigin}${path}`);
+    await page.close();
+  }
   await context.close();
 });
 
@@ -272,7 +302,7 @@ test('Edit opens a private draft of exactly that article, Back returns to it, an
   const context = await profile(true);
   const { page } = await visit(context, articles.en.path);
 
-  await page.getByRole('link', { name: 'Edit' }).click();
+  await page.getByRole('link', { name: 'Edit', exact: true }).click();
   await page.waitForURL(new RegExp(`^${editorOrigin}/editor/#/drafts/[0-9a-f]{16}$`));
   await page.waitForFunction((title) => /** @type {HTMLInputElement} */ (document.getElementById('title')).value === title, articles.en.title);
   const id = /** @type {string} */ (/[0-9a-f]{16}$/.exec(page.url())?.[0]);
@@ -283,7 +313,7 @@ test('Edit opens a private draft of exactly that article, Back returns to it, an
   // the Edit address gave way to the draft: Back returns to the article, and Forward to the draft
   await answered(page, () => page.goBack());
   assert.equal(page.url(), `${siteOrigin}${articles.en.path}`);
-  assert.deepEqual(await shown(page), ['IT', 'Edit', 'Sign out']);
+  assert.deepEqual(await shown(page), ['IT', 'Edit', 'Editor', 'Sign out']);
   await page.goForward();
   await page.waitForFunction((title) => /** @type {HTMLInputElement} */ (document.getElementById('title'))?.value === title, articles.en.title);
   assert.equal(page.url(), `${editorOrigin}/editor/#/drafts/${id}`);
@@ -397,7 +427,7 @@ test('a failed or unexpected answer keeps Login', async () => {
   }
   // and the editor answering again brings the links back
   await answered(page, () => page.reload());
-  assert.deepEqual(await shown(page), ['IT', 'Edit', 'Sign out']);
+  assert.deepEqual(await shown(page), ['IT', 'Edit', 'Editor', 'Sign out']);
   await context.close();
 });
 
