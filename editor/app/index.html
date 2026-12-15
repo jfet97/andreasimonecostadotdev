@@ -64,7 +64,6 @@
     <div class="draft-head">
       <a class="back" href="#/">All drafts</a>
       <h1 id="draft-title" class="visually-hidden">Draft</h1>
-      <button type="button" id="toggle-preview" class="quiet" aria-controls="preview-pane" aria-expanded="true">Hide preview</button>
       <p id="save-state" class="muted" role="status"></p>
     </div>
     <p id="draft-source" class="draft-source" hidden></p>
@@ -134,7 +133,10 @@
         <div class="preview-head">
           <h2 id="preview-title" class="visually-hidden">Preview</h2>
           <p id="preview-state" class="muted" role="status"></p>
-          <button type="button" id="refresh-preview" class="quiet">Refresh preview</button>
+          <div class="preview-actions">
+            <button type="button" id="refresh-preview" class="quiet">Refresh preview</button>
+            <button type="button" id="toggle-preview" class="quiet" aria-controls="preview-pane" aria-expanded="true">Hide preview</button>
+          </div>
         </div>
         <iframe id="preview" title="Article preview" sandbox="allow-same-origin" referrerpolicy="no-referrer"></iframe>
       </section>

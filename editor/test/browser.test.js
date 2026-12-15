@@ -641,8 +641,23 @@ test('autosave keeps the preview position and contents disclosure for this draft
   await frame.getByText('More text.').waitFor();
   assert.deepEqual(await position(), { top: 900, open: false });
 
+  const refresh = page.locator('#refresh-preview');
   const toggle = page.locator('#toggle-preview');
-  await page.getByRole('button', { name: 'Hide preview' }).click();
+  const first = await refresh.boundingBox();
+  const next = await toggle.boundingBox();
+  assert.ok(first && next);
+  assert.equal(next.y, first.y);
+  const gap = next.x - first.x - first.width;
+  assert.ok(gap >= 0 && gap <= 8, 'Hide sits immediately after Refresh');
+  await refresh.focus();
+  await page.keyboard.press('Tab');
+  assert.equal(await toggle.evaluate((node) => node === document.activeElement), true);
+  await page.keyboard.press('Enter');
+  assert.equal(await toggle.textContent(), 'Show preview');
+  assert.equal(await toggle.evaluate((node) => {
+    const box = node.getBoundingClientRect();
+    return node === document.activeElement && box.top >= 0 && box.bottom <= innerHeight;
+  }), true);
   assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
   assert.equal(await page.locator('#preview').isVisible(), false);
   assert.equal(await page.locator('#workspace').evaluate((node) => node.clientWidth === node.querySelector('form')?.clientWidth), true);
@@ -657,7 +672,11 @@ test('autosave keeps the preview position and contents disclosure for this draft
   // wait past the automatic refresh delay
   await page.waitForTimeout(1500);
   assert.equal(requests, 0);
-  await page.getByRole('button', { name: 'Show preview' }).click();
+  await page.getByRole('button', { name: 'Show preview' }).press('Space');
+  assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
+  assert.equal(await toggle.evaluate((node) => node === document.activeElement), true);
+  await page.keyboard.press('Shift+Tab');
+  assert.equal(await refresh.evaluate((node) => node === document.activeElement), true);
   await frame.getByText('Saved while hidden.').waitFor();
   assert.deepEqual(await position(), { top: 900, open: false });
 

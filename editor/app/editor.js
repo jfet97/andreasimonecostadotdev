@@ -280,6 +280,8 @@ togglePreview.addEventListener('click', () => {
   const hidden = workspace.classList.toggle('preview-hidden');
   togglePreview.textContent = hidden ? 'Show preview' : 'Hide preview';
   togglePreview.setAttribute('aria-expanded', String(!hidden));
+  element(hidden ? 'save-state' : 'refresh-preview').after(togglePreview);
+  togglePreview.focus();
   schedulePreview(0);
 });
 for (const button of document.querySelectorAll('.panes button')) {
