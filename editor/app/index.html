@@ -13,10 +13,11 @@
 <header class="bar">
   <div class="bar-inner">
     <a class="brand" href="#/">Site editor</a>
+    <a id="site-link" class="quiet" href="{{site}}/">Back to site</a>
     <div class="bar-controls">
       <label class="theme-control">
         <span class="visually-hidden">Color theme</span>
-        <select id="theme">
+        <select id="theme" class="quiet">
           <option value="system">System</option>
           <option value="light">Light</option>
           <option value="dark">Dark</option>
@@ -68,8 +69,8 @@
     <p id="draft-source" class="draft-source" hidden></p>
 
     <div class="panes" role="group" aria-label="Show">
-      <button type="button" data-show="write" aria-pressed="true">Write</button>
-      <button type="button" data-show="preview" aria-pressed="false">Preview</button>
+      <button type="button" data-show="write" class="quiet" aria-pressed="true">Write</button>
+      <button type="button" data-show="preview" class="quiet" aria-pressed="false">Preview</button>
     </div>
 
     <div id="workspace" class="workspace" data-show="write">

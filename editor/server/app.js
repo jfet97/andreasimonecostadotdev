@@ -13,7 +13,7 @@ import { publishedArticles, publishedPage, publishedSource } from './published.j
 /** @typedef {import('./http.js').Request} Request @typedef {import('./http.js').Response} Response */
 
 const app = (/** @type {string} */ name) => readFileSync(new URL(`../app/${name}`, import.meta.url));
-const shell = app('index.html');
+const shell = app('index.html').toString();
 const assets = new Map([
   ['editor.js', { body: app('editor.js'), type: 'text/javascript; charset=utf-8' }],
   ['editor.css', { body: app('editor.css'), type: 'text/css; charset=utf-8' }],
@@ -139,6 +139,7 @@ export async function createEditor(config) {
     requiredCheck: config.requiredCheck, releaseCheck: config.releaseCheck,
   });
   const host = new URL(config.origin).host;
+  const editorPage = shell.replace('{{site}}', escapeHtml(config.siteOrigin));
   const endSession = [cookie(sessionCookie, '', { maxAge: 0, sameSite: 'Strict' }), cookie(loginCookie, '', { maxAge: 0, sameSite: 'Lax' })];
 
   /**
@@ -181,7 +182,7 @@ export async function createEditor(config) {
 
     if ((path === '/' || path === '/editor') && method === 'GET') return send(res, 308, { Location: '/editor/' });
     if (path === '/editor/' && method === 'GET') {
-      if (session) return send(res, 200, { 'Content-Type': 'text/html; charset=utf-8', 'Content-Security-Policy': documentCsp() }, shell);
+      if (session) return send(res, 200, { 'Content-Type': 'text/html; charset=utf-8', 'Content-Security-Policy': documentCsp() }, editorPage);
       return sendSignIn(res, 200, "Sign in with the site owner's GitHub account to write and publish articles.");
     }
     if (path === '/editor/auth/login' && method === 'GET') {

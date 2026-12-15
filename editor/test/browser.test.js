@@ -56,11 +56,13 @@ test('a failed save keeps the text: leaving and signing out ask first', async ()
   await page.waitForURL(new RegExp(`#/drafts/${id}$`));
   assert.equal(await page.locator('#body').inputValue(), 'Words that cannot be saved.');
 
-  await page.locator('#sign-out').click();
-  await dialog.getByText('Leave without saving?').waitFor();
-  await dialog.getByRole('button', { name: 'Cancel' }).click();
-  assert.equal(await page.locator('#draft-view').isVisible(), true);
-  assert.equal(await page.locator('#body').inputValue(), 'Words that cannot be saved.');
+  for (const control of ['#site-link', '#sign-out']) {
+    await page.locator(control).click();
+    await dialog.getByText('Leave without saving?').waitFor();
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    assert.equal(await page.locator('#draft-view').isVisible(), true, control);
+    assert.equal(await page.locator('#body').inputValue(), 'Words that cannot be saved.', control);
+  }
 
   // the owner can still choose to discard
   await page.locator('#draft-view a.back').click();
@@ -282,9 +284,11 @@ test('the bar lines up its controls at every width, in both color schemes', asyn
       await page.locator('#account:not(:empty)').waitFor();
       const where = `${width}px ${colorScheme}`;
       const box = async (/** @type {string} */ selector) => /** @type {{ x: number, y: number, width: number, height: number }} */ (await page.locator(selector).boundingBox());
-      const [brand, theme, account, signOut, newDraftButton] = await Promise.all(['.brand', '#theme', '#account', '#sign-out', '#new-draft'].map(box));
+      const [brand, siteLink, theme, account, signOut, newDraftButton] = await Promise.all(['.brand', '#site-link', '#theme', '#account', '#sign-out', '#new-draft'].map(box));
 
       assert.equal(theme.height, signOut.height, `${where}: the theme menu and Sign out have one height`);
+      assert.equal(siteLink.height, signOut.height, `${where}: and so does Back to site`);
+      assert.ok(Math.abs(brand.y + brand.height / 2 - (siteLink.y + siteLink.height / 2)) <= 1 && siteLink.x >= brand.x + brand.width, `${where}: Back to site follows the editor's name`);
       assert.ok(theme.height >= 44, `${where}: touch-sized controls`);
       const middle = (/** @type {{ y: number, height: number }} */ b) => b.y + b.height / 2;
       assert.ok(Math.abs(middle(account) - middle(signOut)) <= 1, `${where}: the account name is centered on the buttons`);
@@ -300,16 +304,20 @@ test('the bar lines up its controls at every width, in both color schemes', asyn
       }
 
       const colors = await page.evaluate(() => {
-        const style = (/** @type {string} */ id) => getComputedStyle(/** @type {HTMLElement} */ (document.getElementById(id)));
-        return { select: style('theme').color, button: style('sign-out').color, body: getComputedStyle(document.body).backgroundColor, field: style('theme').backgroundColor };
+        return ['site-link', 'theme', 'sign-out'].map((id) => {
+          const style = getComputedStyle(/** @type {HTMLElement} */ (document.getElementById(id)));
+          return [style.color, style.backgroundColor];
+        });
       });
-      assert.equal(colors.select, colors.button, `${where}: one text color`);
-      assert.equal(colors.field, colors.body, `${where}: the theme menu sits on the page color`);
+      assert.deepEqual(colors[0], colors[2], `${where}: Back to site has the colors of Sign out`);
+      assert.deepEqual(colors[1], colors[2], `${where}: and so does the theme menu`);
 
       await page.keyboard.press('Tab');
-      await page.keyboard.press('Tab');
-      assert.equal(await page.evaluate(() => document.activeElement?.id), 'theme');
-      assert.equal(await page.locator('#theme').evaluate((element) => getComputedStyle(element).outlineStyle), 'solid', `${where}: focus is visible`);
+      for (const id of ['site-link', 'theme', 'sign-out']) {
+        await page.keyboard.press('Tab');
+        assert.equal(await page.evaluate(() => document.activeElement?.id), id);
+        assert.equal(await page.locator(`#${id}`).evaluate((element) => getComputedStyle(element).outlineStyle), 'solid', `${where}: focus is visible on ${id}`);
+      }
       await context.close();
     }
   }

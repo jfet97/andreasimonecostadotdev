@@ -621,6 +621,14 @@ element('new-draft').addEventListener('click', async () => {
   }
 });
 
+element('site-link').addEventListener('click', async (event) => {
+  // a new tab or window keeps this one, with its draft
+  if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+  event.preventDefault();
+  const { href } = /** @type {HTMLAnchorElement} */ (element('site-link'));
+  if (await leaveDraft()) location.assign(href);
+});
+
 element('sign-out').addEventListener('click', async () => {
   if (!(await leaveDraft())) return;
   await api('/auth/logout', { method: 'POST' }).catch(() => {});
