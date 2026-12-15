@@ -273,7 +273,14 @@ window.addEventListener('beforeunload', (event) => {
 });
 
 // panes: one at a time on narrow screens, side by side on wide ones
-const previewVisible = () => wide.matches || workspace.dataset.show === 'preview';
+const togglePreview = element('toggle-preview');
+const previewVisible = () => wide.matches ? !workspace.classList.contains('preview-hidden') : workspace.dataset.show === 'preview';
+togglePreview.addEventListener('click', () => {
+  const hidden = workspace.classList.toggle('preview-hidden');
+  togglePreview.textContent = hidden ? 'Show preview' : 'Hide preview';
+  togglePreview.setAttribute('aria-expanded', String(!hidden));
+  schedulePreview(0);
+});
 for (const button of document.querySelectorAll('.panes button')) {
   button.addEventListener('click', () => {
     const show = /** @type {HTMLElement} */ (button).dataset.show ?? 'write';
@@ -281,7 +288,7 @@ for (const button of document.querySelectorAll('.panes button')) {
     for (const other of document.querySelectorAll('.panes button')) {
       other.setAttribute('aria-pressed', String(other === button));
     }
-    if (show === 'preview') schedulePreview(0);
+    schedulePreview(0);
   });
 }
 wide.addEventListener('change', () => schedulePreview(0));
@@ -293,15 +300,32 @@ function schedulePreview(delay) {
   state.previewTimer = window.setTimeout(renderPreview, delay);
 }
 
+// only a fully restored article can replace the last reading position
+/** @type {Document | null} */
+let displayedArticle = null;
+/** @type {{ top: number, open?: boolean }} */
+let reading = { top: 0 };
+
+function contents(/** @type {Document} */ doc) {
+  return doc.getElementById('article-contents')?.closest('details');
+}
+
 async function renderPreview() {
   const draft = state.draft;
-  if (!draft) return;
+  if (!draft || !previewVisible()) return;
   try {
     await save();
   } catch {
     return;
   }
-  if (state.draft?.id !== draft.id) return;
+  if (state.draft?.id !== draft.id || !previewVisible() || !state.previewStale) return;
+  if (displayedArticle && displayedArticle === preview.contentDocument) {
+    reading = {
+      top: displayedArticle.scrollingElement?.scrollTop ?? 0,
+      open: contents(displayedArticle)?.open ?? reading.open,
+    };
+  }
+  displayedArticle = null;
   state.previewStale = false;
   if (!state.draft.fields.title || !state.draft.fields.slug) {
     preview.removeAttribute('src');
@@ -315,10 +339,23 @@ async function renderPreview() {
   preview.src = url.pathname + url.search;
 }
 preview.addEventListener('load', () => {
-  if (!preview.src) return;
-  const version = new URL(preview.src).searchParams.get('version');
-  const failed = preview.contentDocument?.title === 'Preview failed';
-  element('preview-state').textContent = failed ? 'The preview failed. The reason is shown below.' : `Preview of version ${version}`;
+  const doc = preview.contentDocument;
+  if (!state.draft || !preview.src || !doc || doc.URL !== preview.src) return;
+  if (!doc.querySelector('[data-article]')) {
+    element('preview-state').textContent = 'The preview failed. The reason is shown below.';
+    return;
+  }
+  if (!previewVisible()) {
+    state.previewStale = true;
+    return;
+  }
+  const details = contents(doc);
+  if (details && reading.open !== undefined) details.open = reading.open;
+  // the browser clamps scrollTop to the new range after the disclosure changes
+  if (doc.scrollingElement) doc.scrollingElement.scrollTop = reading.top;
+  displayedArticle = doc;
+  const version = new URL(doc.URL).searchParams.get('version');
+  element('preview-state').textContent = `Preview of version ${version}`;
 });
 element('refresh-preview').addEventListener('click', () => {
   state.previewStale = true;
@@ -605,7 +642,6 @@ async function showDraft(id, view) {
   state.previewStale = true;
   titleSlug = slugify(draft.fields.title);
   fillForm(draft);
-  preview.removeAttribute('src');
   element('preview-state').textContent = '';
   element('publish-state').textContent = '';
   element('checks').replaceChildren();
@@ -650,6 +686,10 @@ async function route() {
   window.clearTimeout(state.statusTimer);
   const view = ++state.view;
   state.draft = null;
+  window.clearTimeout(state.previewTimer);
+  displayedArticle = null;
+  reading = { top: 0 };
+  preview.removeAttribute('src');
   element('draft-view').hidden = true;
   element('list-view').hidden = true;
   const match = /^#\/drafts\/([0-9a-f]{16})$/.exec(target);

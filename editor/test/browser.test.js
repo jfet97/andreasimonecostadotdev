@@ -622,3 +622,82 @@ test('the bar lines up its controls at every width, in both color schemes', asyn
     }
   }
 });
+
+test('autosave keeps the preview position and contents disclosure for this draft', { timeout: 180_000 }, async () => {
+  const { context, page } = await signedIn();
+  const body = '## First\n\n' + 'Long article paragraph.\n\n'.repeat(100) + '## Last\n';
+  const id = await newDraft(page, 'Reading position', body);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const frame = page.frameLocator('#preview');
+  const contents = frame.locator('#article-contents');
+  await contents.click();
+  const position = () => contents.evaluate((summary) => ({
+    top: summary.ownerDocument.scrollingElement?.scrollTop,
+    open: summary.closest('details')?.open,
+  }));
+  await contents.evaluate((summary) => summary.ownerDocument.defaultView?.scrollTo(0, 900));
+  assert.deepEqual(await position(), { top: 900, open: false });
+  await page.locator('#body').fill(body + '\nMore text.');
+  await frame.getByText('More text.').waitFor();
+  assert.deepEqual(await position(), { top: 900, open: false });
+
+  const toggle = page.locator('#toggle-preview');
+  await page.getByRole('button', { name: 'Hide preview' }).click();
+  assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
+  assert.equal(await page.locator('#preview').isVisible(), false);
+  assert.equal(await page.locator('#workspace').evaluate((node) => node.clientWidth === node.querySelector('form')?.clientWidth), true);
+  let requests = 0;
+  page.on('request', (request) => {
+    if (request.url().includes('/preview/drafts/')) requests++;
+  });
+  await page.locator('#body').fill(body + '\nSaved while hidden.');
+  await page.locator('#save-state', { hasText: 'Saved privately' }).waitFor();
+  assert.match((await stored(page, id)).fields.body, /Saved while hidden/);
+  await page.locator('#theme').selectOption('dark');
+  // wait past the automatic refresh delay
+  await page.waitForTimeout(1500);
+  assert.equal(requests, 0);
+  await page.getByRole('button', { name: 'Show preview' }).click();
+  await frame.getByText('Saved while hidden.').waitFor();
+  assert.deepEqual(await position(), { top: 900, open: false });
+
+  await page.route('**/preview/drafts/**', (route) => route.fulfill({
+    status: 422, contentType: 'text/html', body: '<title>Preview failed</title><p>Invalid draft</p>',
+  }), { times: 1 });
+  await page.locator('#refresh-preview').click();
+  await frame.getByText('Invalid draft').waitFor();
+  await page.locator('#theme').selectOption('light');
+  await frame.locator('html[data-theme="light"] [data-article]').waitFor();
+  assert.deepEqual(await position(), { top: 900, open: false });
+
+  await page.locator('#body').fill('## First\n\nShort.\n\n## Last');
+  await frame.getByText('Short.').waitFor();
+  const bottom = await contents.evaluate((summary) => {
+    const root = summary.ownerDocument.documentElement;
+    return root.scrollHeight - root.clientHeight;
+  });
+  assert.ok(bottom < 900);
+  assert.deepEqual(await position(), { top: bottom, open: false });
+  await page.locator('#draft-view a.back').click();
+  await page.locator('#list-view').waitFor();
+  await newDraft(page, 'Another article', body);
+  await contents.waitFor();
+  assert.deepEqual(await position(), { top: 0, open: true });
+  await context.close();
+});
+
+test('phone pane controls work independently of the desktop preview toggle', async () => {
+  const { context, page } = await signedIn();
+  await newDraft(page, 'Phone preview', '## First\n\nPhone text.\n\n## Last');
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.getByRole('button', { name: 'Hide preview' }).click();
+  await page.setViewportSize({ width: 390, height: 844 });
+  assert.equal(await page.locator('#toggle-preview').isVisible(), false);
+  await page.getByRole('button', { name: 'Preview', exact: true }).click();
+  await page.frameLocator('#preview').getByText('Phone text.').waitFor();
+  assert.equal(await page.locator('#draft-form').isVisible(), false);
+  await page.getByRole('button', { name: 'Write' }).click();
+  assert.equal(await page.locator('#draft-form').isVisible(), true);
+  assert.equal(await page.locator('#preview').isVisible(), false);
+  await context.close();
+});
