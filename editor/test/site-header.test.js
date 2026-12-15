@@ -397,7 +397,7 @@ test('Edit opens a private draft of exactly that article, Back returns to it, an
 
   const body = /** @type {string} */ (draft.fields.body);
   await page.locator('#body').fill(`${body.trimEnd()}\n\nOne more line from the site's Edit link.\n`);
-  await page.locator('#save-state', { hasText: 'Saved privately' }).waitFor();
+  await page.locator('#save-state', { hasText: /^Saved$/ }).waitFor();
   const published = page.waitForResponse((response) => response.url().endsWith(`/drafts/${id}/publish`));
   await page.locator('#publish').click();
   await page.locator('#confirm').getByRole('button', { name: 'Publish' }).click();

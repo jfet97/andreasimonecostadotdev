@@ -191,7 +191,7 @@ async function save() {
       if (state.view !== view) return;
       state.draft = result.draft;
       applyLock(result.draft);
-      setSaveState(state.dirty ? 'Unsaved changes' : `Saved privately, version ${result.draft.revision}`);
+      setSaveState(state.dirty ? 'Unsaved changes' : 'Saved');
       state.previewStale = true;
       schedulePreview(1200);
     } catch (error) {
@@ -655,7 +655,7 @@ async function showDraft(id, view) {
   element('preview-state').textContent = '';
   element('publish-state').textContent = '';
   element('checks').replaceChildren();
-  setSaveState(`Saved privately, version ${draft.revision}`);
+  setSaveState('Saved');
   const source = element('draft-source');
   source.hidden = !draft.source;
   source.textContent = draft.source ? `Edits the published file ${draft.source.path}. Changes stay private until you publish them.` : '';

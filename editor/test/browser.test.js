@@ -35,7 +35,7 @@ async function newDraft(page, title, body) {
   await page.locator('#new-draft').click();
   await page.locator('#title').fill(title);
   await page.locator('#body').fill(body);
-  await page.locator('#save-state', { hasText: 'Saved privately' }).waitFor();
+  await page.locator('#save-state', { hasText: /^Saved$/ }).waitFor();
   return /** @type {string} */ (/[0-9a-f]{16}/.exec(page.url())?.[0]);
 }
 
@@ -87,7 +87,7 @@ test('when the session ends, the text stays until a new sign-in saves it', async
   await signIn.locator('#new-draft').waitFor();
   await signIn.close();
   await page.locator('#error-action', { hasText: 'Save now' }).click();
-  await page.locator('#save-state', { hasText: 'Saved privately' }).waitFor();
+  await page.locator('#save-state', { hasText: /^Saved$/ }).waitFor();
   assert.equal((await stored(page, id)).fields.body, 'Written after the session ended.');
   await context.close();
 });
@@ -147,7 +147,7 @@ test('a late publish result does not move the editor to another draft', async ()
   const save = page.waitForRequest((request) => request.method() === 'PUT');
   await page.locator('#body').fill('New text for the second draft.');
   assert.match((await save).url(), new RegExp(`/drafts/${second}$`), 'the save goes to the draft on screen');
-  await page.locator('#save-state', { hasText: 'Saved privately' }).waitFor();
+  await page.locator('#save-state', { hasText: /^Saved$/ }).waitFor();
   assert.equal((await stored(page, second)).fields.body, 'New text for the second draft.');
   const kept = await stored(page, first);
   assert.equal(kept.fields.title, 'First draft');
@@ -215,7 +215,7 @@ test('Edit opens a published article in a private draft, and the same draft the 
 
   const body = `${await page.locator('#body').inputValue()}\nUna riga in più.\n`;
   await page.locator('#body').fill(body);
-  await page.locator('#save-state', { hasText: 'Saved privately' }).waitFor();
+  await page.locator('#save-state', { hasText: /^Saved$/ }).waitFor();
   assert.equal((await stored(page, id)).fields.body, body);
   assert.equal(editor.github.writes.length, writes, 'nothing went to GitHub');
 
@@ -641,6 +641,11 @@ test('autosave keeps the preview position and contents disclosure for this draft
   await frame.getByText('More text.').waitFor();
   assert.deepEqual(await position(), { top: 900, open: false });
 
+  const savePosition = () => page.locator('#save-state').evaluate((node) => {
+    const box = node.getBoundingClientRect();
+    return [box.left, box.top + window.scrollY];
+  });
+  const savedAt = await savePosition();
   const refresh = page.locator('#refresh-preview');
   const toggle = page.locator('#toggle-preview');
   const first = await refresh.boundingBox();
@@ -654,6 +659,7 @@ test('autosave keeps the preview position and contents disclosure for this draft
   assert.equal(await toggle.evaluate((node) => node === document.activeElement), true);
   await page.keyboard.press('Enter');
   assert.equal(await toggle.textContent(), 'Show preview');
+  assert.deepEqual(await savePosition(), savedAt);
   assert.equal(await toggle.evaluate((node) => {
     const box = node.getBoundingClientRect();
     return node === document.activeElement && box.top >= 0 && box.bottom <= innerHeight;
@@ -666,7 +672,8 @@ test('autosave keeps the preview position and contents disclosure for this draft
     if (request.url().includes('/preview/drafts/')) requests++;
   });
   await page.locator('#body').fill(body + '\nSaved while hidden.');
-  await page.locator('#save-state', { hasText: 'Saved privately' }).waitFor();
+  assert.deepEqual(await savePosition(), savedAt);
+  await page.locator('#save-state', { hasText: /^Saved$/ }).waitFor();
   assert.match((await stored(page, id)).fields.body, /Saved while hidden/);
   await page.locator('#theme').selectOption('dark');
   // wait past the automatic refresh delay
@@ -674,6 +681,7 @@ test('autosave keeps the preview position and contents disclosure for this draft
   assert.equal(requests, 0);
   await page.getByRole('button', { name: 'Show preview' }).press('Space');
   assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
+  assert.deepEqual(await savePosition(), savedAt);
   assert.equal(await toggle.evaluate((node) => node === document.activeElement), true);
   await page.keyboard.press('Shift+Tab');
   assert.equal(await refresh.evaluate((node) => node === document.activeElement), true);
