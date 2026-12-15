@@ -25,12 +25,13 @@ const encodePath = (/** @type {string} */ path) => path.split('/').map(encodeURI
 
 /** A REST and GraphQL client for one repository, acting with the owner's user token. */
 export class GitHub {
-  /** @param {{ apiUrl: string, repository: string, token: string }} options */
-  constructor({ apiUrl, repository, token }) {
+  /** @param {{ apiUrl: string, repository: string, token: string, signal?: AbortSignal }} options the signal ends all requests */
+  constructor({ apiUrl, repository, token, signal }) {
     this.apiUrl = apiUrl;
     this.repository = repository;
     this.owner = repository.split('/')[0];
     this.token = token;
+    this.signal = signal;
   }
 
   /**
@@ -50,7 +51,7 @@ export class GitHub {
       },
       body: body === undefined ? undefined : JSON.stringify(body),
       redirect: 'error',
-      signal: AbortSignal.timeout(20_000),
+      signal: this.signal ?? AbortSignal.timeout(20_000),
     });
     const text = await response.text();
     /** @type {any} */
@@ -172,9 +173,9 @@ export class Publisher {
     this.releaseCheck = releaseCheck;
   }
 
-  /** @param {string} token */
-  client(token) {
-    return new GitHub({ apiUrl: this.apiUrl, repository: this.repository, token });
+  /** @param {string} token @param {AbortSignal} [signal] */
+  client(token, signal) {
+    return new GitHub({ apiUrl: this.apiUrl, repository: this.repository, token, signal });
   }
 
   /**
@@ -483,6 +484,29 @@ export class Publisher {
   status(token, id) {
     const github = this.client(token);
     return this.store.lock(id, async () => this.#status(github, await this.store.require(id)));
+  }
+
+  /**
+   * For the drafts list: records which submitted pull requests merged or closed since the editor last looked,
+   * as auto-merge does after the owner left. It asks only about drafts with an open submission, ten at a time,
+   * and stops after three seconds, also when a draft is in use. A draft that GitHub gives no valid answer for
+   * keeps its recorded state, and opening it shows the reason.
+   * @param {string} token
+   */
+  async refreshSubmitted(token) {
+    const submitted = (await this.store.list()).filter(({ submission }) => submission?.state === 'open' && submission.pr);
+    if (!submitted.length) return;
+    const deadline = AbortSignal.timeout(3_000);
+    const github = this.client(token, deadline);
+    const refresh = async () => {
+      while (submitted.length && !deadline.aborted) {
+        await Promise.allSettled(submitted.splice(0, 10).map(({ id }) => this.store.lock(id, async () => {
+          const draft = await this.store.get(id);
+          if (draft) await this.#refresh(github, draft);
+        })));
+      }
+    };
+    await Promise.race([refresh(), new Promise((resolve) => deadline.addEventListener('abort', resolve))]);
   }
 
   /** @param {GitHub} github @param {import('./drafts.js').Draft} stored */

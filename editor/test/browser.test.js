@@ -353,21 +353,29 @@ test('each private copy of a published article stays within reach, through a pul
     await list.after(() => page.reload());
     assert.deepEqual((await list.says()).copies, [`Submitted in pull request #${number}, with newer private changes`, 'Unpublished changes']);
 
-    // a new article: in Drafts until the editor has seen the merge, then in its row, which is normal
+    // a new article that merges after the owner left its draft, with newer private words: the next visit finds it in its row
     const created = (await client.json('/editor/api/drafts', { method: 'POST' })).data.draft;
     const fields = article({ title: 'Fresh from the editor', slug: 'fresh-from-the-editor' });
-    const pull = await publish(await save({ ...created, fields }, {}));
+    const submitted = await save({ ...created, fields }, {});
+    const pull = await publish(submitted);
     const fresh = listPage(page, fields.title);
     await fresh.after(() => page.reload());
     assert.deepEqual(await fresh.says(), { drafts: [`English, submitted in pull request #${pull}`], rows: 0, copies: [] });
+    await page.locator('#drafts li', { hasText: fields.title }).locator('a').click();
+    await page.locator('#publish-state', { hasText: 'Checks are running' }).waitFor();
+    await fresh.after(fresh.back);
+    await page.goto('about:blank');
+    await save(submitted, { body: 'Newer words.' });
     github.merge(pull);
     serve([entry, { title: fields.title, lang: 'en', path: `/posts/${fields.slug}/`, source: `${fields.slug}.en.md` }]);
-    await fresh.after(() => page.reload());
-    assert.deepEqual(await fresh.says(), { drafts: [`English, submitted in pull request #${pull}`], rows: 1, copies: [] });
-    await page.locator('#drafts li', { hasText: fields.title }).locator('a').click();
+    await fresh.after(() => page.goto(`${editor.origin}/editor/`));
+    assert.deepEqual(await fresh.says(), { drafts: [], rows: 1, copies: ['Unpublished changes'] });
+    await fresh.row.getByRole('link', { name: 'Resume' }).click();
     await page.locator('#publish-state', { hasText: 'Merged' }).waitFor();
+    assert.equal(await page.locator('#body').inputValue(), 'Newer words.');
+    await page.locator('#body').fill(fields.body);
     await fresh.after(fresh.back);
-    assert.deepEqual(await fresh.says(), { drafts: [], rows: 1, copies: [] });
+    assert.deepEqual(await fresh.says(), { drafts: [], rows: 1, copies: [] }, 'the article on the site as it was published');
 
     // a draft from an older editor has no recorded version: its row says only what is known, until the draft is opened
     const file = join(editor.folder, 'data', 'drafts', `${created.id}.json`);
@@ -426,12 +434,12 @@ test('a first publication stays in Drafts when another change publishes an artic
 
     // the first publication keeps its text, also after someone closes its pull request
     github.pulls.get(number).state = 'closed';
+    await after(() => page.reload());
+    assert.deepEqual(await says(), { drafts: ['English, private draft'], rows: 1, copies: ['Unpublished changes'] });
     await page.locator('#drafts li', { hasText: title }).locator('a').click();
     await page.locator('#publish-state', { hasText: 'was closed without merging' }).waitFor();
     assert.ok(page.url().endsWith(mine.id));
     assert.equal(await page.locator('#body').inputValue(), 'Mine, again.');
-    await after(back);
-    assert.deepEqual(await says(), { drafts: ['English, private draft'], rows: 1, copies: ['Unpublished changes'] });
   } finally {
     editor.site.handler = null;
     await context.close();

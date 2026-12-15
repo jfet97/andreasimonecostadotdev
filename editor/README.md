@@ -94,14 +94,23 @@ A draft without changes, such as an article that was only opened, shows nothing:
 it stays stored, and Edit opens it again while `main` has the same version. To
 tell, the editor compares the file that the draft would publish with the blob ID
 it recorded: the one in its open pull request, or else the one it read or last
-merged. This asks GitHub nothing, so a pull request that merged since then shows
-as submitted until its draft is opened. A draft from an older editor may have no
-blob ID and then shows "Possible unpublished changes". Drafts lists all the
-others: any draft whose article the site does not list, or while the site's list
-cannot be loaded, and new drafts. A submitted new draft already has a file, but
-it stays in Drafts until the editor records its merge, which opening it does:
-the file alone does not show that the article on the site came from this draft,
-since someone else can add an article with the same file name to `main`.
+merged. A draft from an older editor may have no blob ID and then shows
+"Possible unpublished changes". Drafts lists all the others: any draft whose
+article the site does not list, or while the site's list cannot be loaded, and
+new drafts. A submitted new draft already has a file, but it stays in Drafts
+until the editor records its merge: the file alone does not show that the
+article on the site came from this draft, since someone else can add an article
+with the same file name to `main`.
+
+**Merges while the editor is closed.** Before the editor lists the drafts, it
+asks GitHub about each draft with an open pull request, and only those, and
+records whether the pull request merged or closed. So an article that merged
+after its draft was left is in its published row on the next visit, as soon as
+the site lists it. The check has three seconds for all drafts together. If
+GitHub does not answer in that time, or a pull request no longer merges its
+draft, the list shows the last recorded state; the next visit asks again, and
+opening the draft shows the reason. A list that is already open does not update
+by itself.
 
 **Editing published articles.** Each Markdown article in the list has an Edit
 button. The editor accepts only a file name that the site's current

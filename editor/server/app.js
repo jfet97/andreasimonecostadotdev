@@ -267,7 +267,10 @@ export async function createEditor(config) {
       return sendJson(res, reused ? 200 : 201, { draft, reused });
     }
     if (path === '/editor/api/drafts') {
-      if (method === 'GET') return sendJson(res, 200, { drafts: (await store.list()).map(summary) });
+      if (method === 'GET') {
+        await publisher.refreshSubmitted(session.token);
+        return sendJson(res, 200, { drafts: (await store.list()).map(summary) });
+      }
       if (method === 'POST') return sendJson(res, 201, { draft: await store.create() });
     }
 
