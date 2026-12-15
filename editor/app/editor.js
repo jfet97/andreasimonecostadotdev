@@ -273,15 +273,24 @@ window.addEventListener('beforeunload', (event) => {
 });
 
 // panes: one at a time on narrow screens, side by side on wide ones
-const previewVisible = () => wide.matches || workspace.dataset.show === 'preview';
+const togglePreview = element('toggle-preview');
+const previewVisible = () => wide.matches ? !workspace.classList.contains('preview-hidden') : workspace.dataset.show === 'preview';
+togglePreview.addEventListener('click', () => {
+  reading.capture?.();
+  const hidden = workspace.classList.toggle('preview-hidden');
+  togglePreview.textContent = hidden ? 'Show preview' : 'Hide preview';
+  togglePreview.setAttribute('aria-expanded', String(!hidden));
+  schedulePreview(0);
+});
 for (const button of document.querySelectorAll('.panes button')) {
   button.addEventListener('click', () => {
     const show = /** @type {HTMLElement} */ (button).dataset.show ?? 'write';
+    reading.capture?.();
     workspace.dataset.show = show;
     for (const other of document.querySelectorAll('.panes button')) {
       other.setAttribute('aria-pressed', String(other === button));
     }
-    if (show === 'preview') schedulePreview(0);
+    schedulePreview(0);
   });
 }
 wide.addEventListener('change', () => schedulePreview(0));
@@ -293,15 +302,18 @@ function schedulePreview(delay) {
   state.previewTimer = window.setTimeout(renderPreview, delay);
 }
 
+/** @type {{ top: number, open?: boolean, capture?: () => void }} */
+let reading = { top: 0 };
+
 async function renderPreview() {
   const draft = state.draft;
-  if (!draft) return;
+  if (!draft || !previewVisible()) return;
   try {
     await save();
   } catch {
     return;
   }
-  if (state.draft?.id !== draft.id) return;
+  if (state.draft?.id !== draft.id || !previewVisible() || !state.previewStale) return;
   state.previewStale = false;
   if (!state.draft.fields.title || !state.draft.fields.slug) {
     preview.removeAttribute('src');
@@ -315,10 +327,43 @@ async function renderPreview() {
   preview.src = url.pathname + url.search;
 }
 preview.addEventListener('load', () => {
-  if (!preview.src) return;
-  const version = new URL(preview.src).searchParams.get('version');
-  const failed = preview.contentDocument?.title === 'Preview failed';
-  element('preview-state').textContent = failed ? 'The preview failed. The reason is shown below.' : `Preview of version ${version}`;
+  const doc = preview.contentDocument;
+  if (!state.draft || !preview.src) return;
+  if (doc && doc.URL.split('#')[0] !== preview.src) return;
+  if (!doc?.querySelector('[data-article]')) {
+    element('preview-state').textContent = doc?.title === 'Preview failed'
+      ? 'The preview failed. The reason is shown below.'
+      : 'The preview failed to load. Try refreshing it.';
+    return;
+  }
+  if (!previewVisible()) {
+    state.previewStale = true;
+    return;
+  }
+  const details = doc.getElementById('article-contents')?.closest('details');
+  const root = doc.scrollingElement;
+  const position = reading;
+  // a reader may already have scrolled or followed a link while images loaded
+  if (!doc.location.hash) {
+    if (details?.open && position.open !== undefined && !details.matches(':focus-within')) details.open = position.open;
+    if (root && !root.scrollTop) root.scrollTop = position.top;
+  }
+  // a hidden frame can report zero at pagehide, including after a viewport change
+  const capture = () => {
+    if (position.capture !== capture || !previewVisible()) return;
+    position.top = root?.scrollTop ?? 0;
+    if (details) position.open = details.open;
+  };
+  position.capture = capture;
+  capture();
+  doc.addEventListener('scroll', capture);
+  details?.addEventListener('toggle', capture);
+  doc.defaultView?.addEventListener('pagehide', () => {
+    capture();
+    delete position.capture;
+  }, { once: true });
+  const version = new URL(doc.URL).searchParams.get('version');
+  element('preview-state').textContent = `Preview of version ${version}`;
 });
 element('refresh-preview').addEventListener('click', () => {
   state.previewStale = true;
@@ -605,7 +650,6 @@ async function showDraft(id, view) {
   state.previewStale = true;
   titleSlug = slugify(draft.fields.title);
   fillForm(draft);
-  preview.removeAttribute('src');
   element('preview-state').textContent = '';
   element('publish-state').textContent = '';
   element('checks').replaceChildren();
@@ -650,6 +694,9 @@ async function route() {
   window.clearTimeout(state.statusTimer);
   const view = ++state.view;
   state.draft = null;
+  window.clearTimeout(state.previewTimer);
+  reading = { top: 0 };
+  preview.removeAttribute('src');
   element('draft-view').hidden = true;
   element('list-view').hidden = true;
   const match = /^#\/drafts\/([0-9a-f]{16})$/.exec(target);

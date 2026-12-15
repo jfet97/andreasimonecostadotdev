@@ -622,3 +622,184 @@ test('the bar lines up its controls at every width, in both color schemes', asyn
     }
   }
 });
+
+test('autosave keeps the preview position and contents disclosure for this draft', { timeout: 180_000 }, async () => {
+  const { context, page } = await signedIn();
+  const body = '## First\n\n' + 'Long article paragraph.\n\n'.repeat(100) + '## Last\n';
+  const id = await newDraft(page, 'Reading position', body);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const frame = page.frameLocator('#preview');
+  const contents = frame.locator('#article-contents');
+  await contents.click();
+  const position = () => contents.evaluate((summary) => ({
+    top: summary.ownerDocument.scrollingElement?.scrollTop,
+    open: summary.closest('details')?.open,
+  }));
+  await contents.evaluate((summary) => summary.ownerDocument.defaultView?.scrollTo(0, 900));
+  assert.deepEqual(await position(), { top: 900, open: false });
+  await page.locator('#body').fill(body + '\nMore text.');
+  await frame.getByText('More text.').waitFor();
+  assert.deepEqual(await position(), { top: 900, open: false });
+
+  const toggle = page.locator('#toggle-preview');
+  await page.getByRole('button', { name: 'Hide preview' }).click();
+  assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
+  assert.equal(await page.locator('#preview').isVisible(), false);
+  assert.equal(await page.locator('#workspace').evaluate((node) => node.clientWidth === node.querySelector('form')?.clientWidth), true);
+  let requests = 0;
+  page.on('request', (request) => {
+    if (request.url().includes('/preview/drafts/')) requests++;
+  });
+  await page.locator('#body').fill(body + '\nSaved while hidden.');
+  await page.locator('#save-state', { hasText: 'Saved privately' }).waitFor();
+  assert.match((await stored(page, id)).fields.body, /Saved while hidden/);
+  await page.locator('#theme').selectOption('dark');
+  // wait past the automatic refresh delay
+  await page.waitForTimeout(1500);
+  assert.equal(requests, 0);
+  await page.getByRole('button', { name: 'Show preview' }).click();
+  await frame.getByText('Saved while hidden.').waitFor();
+  assert.deepEqual(await position(), { top: 900, open: false });
+
+  await page.route('**/preview/drafts/**', (route) => route.fulfill({
+    status: 422, contentType: 'text/html', body: '<title>Preview failed</title><p>Invalid draft</p>',
+  }), { times: 1 });
+  await page.locator('#refresh-preview').click();
+  await frame.getByText('Invalid draft').waitFor();
+  await page.locator('#theme').selectOption('light');
+  await frame.locator('html[data-theme="light"] [data-article]').waitFor();
+  assert.deepEqual(await position(), { top: 900, open: false });
+
+  await page.locator('#body').fill('## First\n\nShort.\n\n## Last');
+  await frame.getByText('Short.').waitFor();
+  const bottom = await contents.evaluate((summary) => {
+    const root = summary.ownerDocument.documentElement;
+    return root.scrollHeight - root.clientHeight;
+  });
+  assert.ok(bottom < 900);
+  assert.deepEqual(await position(), { top: bottom, open: false });
+  await page.locator('#draft-view a.back').click();
+  await page.locator('#list-view').waitFor();
+  await newDraft(page, 'Another article', body);
+  await contents.waitFor();
+  assert.deepEqual(await position(), { top: 0, open: true });
+  await context.close();
+});
+
+test('phone pane controls work independently of the desktop preview toggle', async () => {
+  const { context, page } = await signedIn();
+  await newDraft(page, 'Phone preview', '## First\n\nPhone text.\n\n## Last');
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.getByRole('button', { name: 'Hide preview' }).click();
+  await page.setViewportSize({ width: 390, height: 844 });
+  assert.equal(await page.locator('#toggle-preview').isVisible(), false);
+  await page.getByRole('button', { name: 'Preview', exact: true }).click();
+  await page.frameLocator('#preview').getByText('Phone text.').waitFor();
+  assert.equal(await page.locator('#draft-form').isVisible(), false);
+  await page.getByRole('button', { name: 'Write' }).click();
+  assert.equal(await page.locator('#draft-form').isVisible(), true);
+  assert.equal(await page.locator('#preview').isVisible(), false);
+  await context.close();
+});
+
+test('reading continues while a replacement preview builds or waits for images', async () => {
+  const { context, page } = await signedIn();
+  await newDraft(page, 'Slow preview', 'Initial text.');
+  const url = '**/preview/drafts/**';
+  const frame = page.frameLocator('#preview');
+  const status = page.locator('#preview-state', { hasText: 'Preview of version' });
+  const position = () => frame.locator('details').evaluate((details) => ({
+    top: details.ownerDocument.scrollingElement?.scrollTop,
+    open: details.hasAttribute('open'),
+  }));
+  let build = 0;
+  await page.route(url, (route) => route.fulfill({
+    contentType: 'text/html',
+    headers: { 'Content-Security-Policy': 'sandbox allow-same-origin; script-src \'none\'' },
+    body: `<!doctype html><details open><summary id="article-contents">In this page</summary>
+      <a href="#end">End</a></details><article data-article style="height:5000px">Build ${++build}</article>
+      <p id="end">End of article</p>${build === 3 ? '<img style="position:absolute;top:0" src="/slow.png">' : ''}`,
+  }));
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await status.waitFor();
+
+  // keep the current document interactive until the next response arrives
+  const pending = Promise.withResolvers();
+  await page.route(url, async (route) => {
+    await pending.promise;
+    await route.fallback();
+  }, { times: 1 });
+  const started = page.waitForRequest(url);
+  await page.locator('#body').fill('Edited text.');
+  await started;
+  await page.locator('#refresh-preview').click();
+  await frame.getByText('In this page').click();
+  await page.locator('#preview').hover();
+  await page.mouse.wheel(0, 1500);
+  await page.waitForFunction(() => document.querySelector('iframe')?.contentWindow?.scrollY === 1500);
+  pending.resolve(undefined);
+  await frame.getByText('Build 2').waitFor({ timeout: 5000 });
+  await status.waitFor();
+  assert.deepEqual(await position(), { top: 1500, open: false });
+
+  const image = Promise.withResolvers();
+  await page.route('**/slow.png', async (route) => {
+    await image.promise;
+    await route.abort();
+  });
+  await page.locator('#refresh-preview').click();
+  await frame.getByText('End', { exact: true }).click();
+  await page.waitForFunction(() => (document.querySelector('iframe')?.contentWindow?.scrollY ?? 0) > 3000);
+  const end = await position();
+  image.resolve(undefined);
+  await status.waitFor({ timeout: 5000 });
+  assert.deepEqual(await position(), end);
+
+  await page.route(url, (route) => route.abort(), { times: 1 });
+  await page.locator('#refresh-preview').click();
+  await page.locator('#preview-state', { hasText: 'failed' }).waitFor({ timeout: 5000 });
+  await page.locator('#refresh-preview').click();
+  await status.waitFor();
+  assert.deepEqual(await position(), end);
+  await context.close();
+});
+
+for (const phone of [false, true]) {
+  test(`a preview replaced while hidden keeps its position on ${phone ? 'phone' : 'desktop'}`, async () => {
+    const { context, page } = await signedIn();
+    await newDraft(page, 'Hidden preview', 'Initial text.');
+    const url = '**/preview/drafts/**';
+    const pending = Promise.withResolvers();
+    let build = 0;
+    await page.route(url, async (route) => {
+      if (++build === 2) await pending.promise;
+      await route.fulfill({
+        contentType: 'text/html',
+        body: `<!doctype html><details open><summary id="article-contents">Contents</summary></details>
+          <article data-article style="height:4000px">Build ${build}</article>`,
+      });
+    });
+    const button = (/** @type {string} */ name) => page.getByRole('button', { name, exact: true });
+    if (phone) await button('Preview').click();
+    else await page.setViewportSize({ width: 1440, height: 900 });
+    const frame = page.frameLocator('#preview');
+    await frame.getByText('Contents').click();
+    await frame.locator('article').evaluate((node) => node.ownerDocument.defaultView?.scrollTo(0, 700));
+    const started = page.waitForRequest(url);
+    await button('Refresh preview').click();
+    await started;
+    await button(phone ? 'Write' : 'Hide preview').click();
+    pending.resolve(undefined);
+    await page.waitForFunction(() => {
+      const doc = document.querySelector('iframe')?.contentDocument;
+      return doc?.readyState === 'complete' && doc.querySelector('article')?.textContent === 'Build 2';
+    });
+    await button(phone ? 'Preview' : 'Show preview').click();
+    await frame.getByText('Build 3').waitFor();
+    assert.deepEqual(await frame.locator('details').evaluate((node) => ({
+      top: node.ownerDocument.scrollingElement?.scrollTop,
+      open: node.hasAttribute('open'),
+    })), { top: 700, open: false });
+    await context.close();
+  });
+}
