@@ -300,15 +300,8 @@ function schedulePreview(delay) {
   state.previewTimer = window.setTimeout(renderPreview, delay);
 }
 
-// only a fully restored article can replace the last reading position
-/** @type {Document | null} */
-let displayedArticle = null;
 /** @type {{ top: number, open?: boolean }} */
 let reading = { top: 0 };
-
-function contents(/** @type {Document} */ doc) {
-  return doc.getElementById('article-contents')?.closest('details');
-}
 
 async function renderPreview() {
   const draft = state.draft;
@@ -319,13 +312,6 @@ async function renderPreview() {
     return;
   }
   if (state.draft?.id !== draft.id || !previewVisible() || !state.previewStale) return;
-  if (displayedArticle && displayedArticle === preview.contentDocument) {
-    reading = {
-      top: displayedArticle.scrollingElement?.scrollTop ?? 0,
-      open: contents(displayedArticle)?.open ?? reading.open,
-    };
-  }
-  displayedArticle = null;
   state.previewStale = false;
   if (!state.draft.fields.title || !state.draft.fields.slug) {
     preview.removeAttribute('src');
@@ -340,20 +326,32 @@ async function renderPreview() {
 }
 preview.addEventListener('load', () => {
   const doc = preview.contentDocument;
-  if (!state.draft || !preview.src || !doc || doc.URL !== preview.src) return;
-  if (!doc.querySelector('[data-article]')) {
-    element('preview-state').textContent = 'The preview failed. The reason is shown below.';
+  if (!state.draft || !preview.src) return;
+  if (doc && doc.URL.split('#')[0] !== preview.src) return;
+  if (!doc?.querySelector('[data-article]')) {
+    element('preview-state').textContent = doc?.title === 'Preview failed'
+      ? 'The preview failed. The reason is shown below.'
+      : 'The preview failed to load. Try refreshing it.';
     return;
   }
   if (!previewVisible()) {
     state.previewStale = true;
     return;
   }
-  const details = contents(doc);
-  if (details && reading.open !== undefined) details.open = reading.open;
-  // the browser clamps scrollTop to the new range after the disclosure changes
-  if (doc.scrollingElement) doc.scrollingElement.scrollTop = reading.top;
-  displayedArticle = doc;
+  const details = doc.getElementById('article-contents')?.closest('details');
+  const root = doc.scrollingElement;
+  const position = reading;
+  // the outgoing article stays interactive while the next one builds
+  doc.defaultView?.addEventListener('pagehide', () => {
+    position.top = root?.scrollTop ?? 0;
+    if (details) position.open = details.open;
+  }, { once: true });
+
+  // a reader may already have scrolled or followed a link while images loaded
+  if (!doc.location.hash) {
+    if (details?.open && position.open !== undefined && !details.matches(':focus-within')) details.open = position.open;
+    if (root && !root.scrollTop) root.scrollTop = position.top;
+  }
   const version = new URL(doc.URL).searchParams.get('version');
   element('preview-state').textContent = `Preview of version ${version}`;
 });
@@ -687,7 +685,6 @@ async function route() {
   const view = ++state.view;
   state.draft = null;
   window.clearTimeout(state.previewTimer);
-  displayedArticle = null;
   reading = { top: 0 };
   preview.removeAttribute('src');
   element('draft-view').hidden = true;

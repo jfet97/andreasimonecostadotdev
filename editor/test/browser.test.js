@@ -701,3 +701,65 @@ test('phone pane controls work independently of the desktop preview toggle', asy
   assert.equal(await page.locator('#preview').isVisible(), false);
   await context.close();
 });
+
+test('reading continues while a replacement preview builds or waits for images', async () => {
+  const { context, page } = await signedIn();
+  await newDraft(page, 'Slow preview', 'Initial text.');
+  const url = '**/preview/drafts/**';
+  const frame = page.frameLocator('#preview');
+  const status = page.locator('#preview-state', { hasText: 'Preview of version' });
+  const position = () => frame.locator('details').evaluate((details) => ({
+    top: details.ownerDocument.scrollingElement?.scrollTop,
+    open: details.hasAttribute('open'),
+  }));
+  let build = 0;
+  await page.route(url, (route) => route.fulfill({
+    contentType: 'text/html',
+    headers: { 'Content-Security-Policy': 'sandbox allow-same-origin; script-src \'none\'' },
+    body: `<!doctype html><details open><summary id="article-contents">In this page</summary>
+      <a href="#end">End</a></details><article data-article style="height:5000px">Build ${++build}</article>
+      <p id="end">End of article</p>${build === 3 ? '<img style="position:absolute;top:0" src="/slow.png">' : ''}`,
+  }));
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await status.waitFor();
+
+  // keep the current document interactive until the next response arrives
+  const pending = Promise.withResolvers();
+  await page.route(url, async (route) => {
+    await pending.promise;
+    await route.fallback();
+  }, { times: 1 });
+  const started = page.waitForRequest(url);
+  await page.locator('#body').fill('Edited text.');
+  await started;
+  await page.locator('#refresh-preview').click();
+  await frame.getByText('In this page').click();
+  await page.locator('#preview').hover();
+  await page.mouse.wheel(0, 1500);
+  await page.waitForFunction(() => document.querySelector('iframe')?.contentWindow?.scrollY === 1500);
+  pending.resolve(undefined);
+  await frame.getByText('Build 2').waitFor({ timeout: 5000 });
+  await status.waitFor();
+  assert.deepEqual(await position(), { top: 1500, open: false });
+
+  const image = Promise.withResolvers();
+  await page.route('**/slow.png', async (route) => {
+    await image.promise;
+    await route.abort();
+  });
+  await page.locator('#refresh-preview').click();
+  await frame.getByText('End', { exact: true }).click();
+  await page.waitForFunction(() => (document.querySelector('iframe')?.contentWindow?.scrollY ?? 0) > 3000);
+  const end = await position();
+  image.resolve(undefined);
+  await status.waitFor({ timeout: 5000 });
+  assert.deepEqual(await position(), end);
+
+  await page.route(url, (route) => route.abort(), { times: 1 });
+  await page.locator('#refresh-preview').click();
+  await page.locator('#preview-state', { hasText: 'failed' }).waitFor({ timeout: 5000 });
+  await page.locator('#refresh-preview').click();
+  await status.waitFor();
+  assert.deepEqual(await position(), end);
+  await context.close();
+});
