@@ -461,6 +461,13 @@ const languageNames = { en: 'English', it: 'Italiano' };
 
 const submitted = (/** @type {DraftSummary} */ { submission }) => submission?.state === 'open' && Boolean(submission.pr);
 
+/**
+ * A draft that edits a published article, or that was published itself. Any other draft can have a file too, from
+ * its first submission: until that merges, an article in the same file is not a version of the draft.
+ * @param {DraftSummary} draft
+ */
+const ofPublished = ({ editing, published }) => editing || published;
+
 /** What a draft of a published article has that the site may not have, from the editor's own records. @param {DraftSummary} draft */
 function changesOf(draft) {
   if (submitted(draft)) return `submitted in pull request #${draft.submission?.pr}${draft.changed ? ', with newer private changes' : ''}`;
@@ -497,9 +504,9 @@ function copyLine(draft, title) {
 }
 
 /**
- * The site's own list of published articles, which fails apart from the drafts. A draft of an article in the
- * list belongs to its row, by file and language: the row tells what is not published yet, and nothing when the
- * draft has no changes. Only then does the draft leave the Drafts list, so each one stays within reach.
+ * The site's own list of published articles, which fails apart from the drafts. A draft of a published article
+ * belongs to its row in the list, by file and language: the row tells what is not published yet, and nothing when
+ * the draft has no changes. Only then does the draft leave the Drafts list, so each one stays within reach.
  * @param {number} view @param {DraftSummary[]} [drafts] none when the drafts did not load
  */
 async function showPublished(view, drafts) {
@@ -518,7 +525,7 @@ async function showPublished(view, drafts) {
       : 'The site has no published articles yet.';
     const listed = new Set();
     element('published').replaceChildren(...posts.map((post) => {
-      const copies = (drafts ?? []).filter((draft) => draft.path === `content/posts/${post.source}` && draft.lang === post.lang);
+      const copies = (drafts ?? []).filter((draft) => ofPublished(draft) && draft.path === `content/posts/${post.source}` && draft.lang === post.lang);
       for (const { id } of copies) listed.add(id);
       const item = document.createElement('li');
       const link = Object.assign(document.createElement('a'), { href: post.url, rel: 'noreferrer', target: '_blank' });
@@ -535,7 +542,7 @@ async function showPublished(view, drafts) {
       item.append(...copies.filter((draft) => draft.changed !== false || submitted(draft)).map((draft) => copyLine(draft, post.title)));
       return item;
     }));
-    if (drafts?.some(({ path }) => path)) showDrafts(drafts.filter(({ id }) => !listed.has(id)));
+    if (drafts?.some(ofPublished)) showDrafts(drafts.filter(({ id }) => !listed.has(id)));
   } catch (error) {
     if (state.view !== view) return;
     if (error instanceof ApiError && error.status === 401) return sessionEnded();
@@ -577,8 +584,8 @@ async function showList(view) {
   try {
     ({ drafts } = /** @type {{ drafts: DraftSummary[] }} */ (await api('/api/drafts')));
     if (state.view !== view) return;
-    // a draft with a file waits for the published articles, which may have its row
-    showDrafts(drafts.filter(({ path }) => !path), drafts.some(({ path }) => path));
+    // a draft of a published article waits for the site's list, which may have its row
+    showDrafts(drafts.filter((draft) => !ofPublished(draft)), drafts.some(ofPublished));
   } finally {
     if (state.view === view) void showPublished(view, drafts);
   }

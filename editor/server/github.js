@@ -198,7 +198,8 @@ export class Publisher {
       /*
        * The draft that edits this version, or one with an open pull request, which then shows any conflict.
        * Each candidate first records what happened to its pull request on GitHub, under its own lock, so a
-       * pull request that someone closed or merged does not keep an outdated draft in use.
+       * pull request that someone closed or merged does not keep an outdated draft in use. The open pull request
+       * of a first publication does not count: its draft is another article with the same file name.
        */
       for (const { id } of (await this.store.list()).filter((draft) => draft.path === article.file)) {
         const current = await this.store.lock(id, async () => {
@@ -209,7 +210,9 @@ export class Publisher {
           if (error instanceof HttpError) return null;
           throw error;
         });
-        if (current && (current.upstream?.sha === found.sha || current.submission?.state === 'open')) return { draft: current, reused: true };
+        if (!current) continue;
+        const submitted = (current.source || current.published) && current.submission?.state === 'open';
+        if (submitted || current.upstream?.sha === found.sha) return { draft: current, reused: true };
       }
       const draft = await this.store.create({
         fields: source.fields,

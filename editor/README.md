@@ -85,10 +85,11 @@ file, on `EDITOR_SITE_ORIGIN`, with a time and size limit and without following
 redirects, and links only to pages on that origin. If the site cannot be
 reached, the list says so and offers a retry; drafts keep working.
 
-**Which list.** A draft of an article that the site lists belongs to the
-article's row there, matched by file and language. The row shows what is not
-published yet, such as "Unpublished changes", with a Resume link for each such
-draft, so a draft that became outdated stays within reach next to a newer one.
+**Which list.** A draft that edits a published article, or that the editor has
+seen published, belongs to the article's row in the site's list, matched by file
+and language. The row shows what is not published yet, such as "Unpublished
+changes", with a Resume link for each such draft, so a draft that became
+outdated stays within reach next to a newer one.
 A draft without changes, such as an article that was only opened, shows nothing:
 it stays stored, and Edit opens it again while `main` has the same version. To
 tell, the editor compares the file that the draft would publish with the blob ID
@@ -96,16 +97,20 @@ it recorded: the one in its open pull request, or else the one it read or last
 merged. This asks GitHub nothing, so a pull request that merged since then shows
 as submitted until its draft is opened. A draft from an older editor may have no
 blob ID and then shows "Possible unpublished changes". Drafts lists all the
-others: new drafts, and any draft whose article the site does not list, or while
-the site's list cannot be loaded.
+others: any draft whose article the site does not list, or while the site's list
+cannot be loaded, and new drafts. A submitted new draft already has a file, but
+it stays in Drafts until the editor records its merge, which opening it does:
+the file alone does not show that the article on the site came from this draft,
+since someone else can add an article with the same file name to `main`.
 
 **Editing published articles.** Each Markdown article in the list has an Edit
 button. The editor accepts only a file name that the site's current
 `/posts.json` lists: a `.md` name in `content/posts`, with no folder. It reads
 that file from the newest `main` commit, checks that its language and address
 match the site, and starts a private draft with it, or opens the draft that
-already edits that version or has an open pull request. Before it chooses, it
-records whether GitHub merged or closed each such pull request. The draft records the file's path, the commit and
+already edits that version or has an open pull request for this article. Before
+it chooses, it records whether GitHub merged or closed each pull request for the
+file. The draft records the file's path, the commit and
 blob ID it read, and the file itself. The file name, slug and language stay
 fixed, so the address and the comments stay with the article. Publish changes
 only the front matter lines of the details that changed, adds new details at

@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
-import { readArticle } from '../server/article.js';
+import { articleFile, readArticle } from '../server/article.js';
 import { article, legacy, legacyFile, owner, publishedIndex, startEditor } from './harness.js';
 
 /** @type {Awaited<ReturnType<typeof startEditor>>} */
@@ -353,7 +353,7 @@ test('each private copy of a published article stays within reach, through a pul
     await list.after(() => page.reload());
     assert.deepEqual((await list.says()).copies, [`Submitted in pull request #${number}, with newer private changes`, 'Unpublished changes']);
 
-    // a new article: in Drafts until the site lists it, then in its row, which is normal once the editor has seen the merge
+    // a new article: in Drafts until the editor has seen the merge, then in its row, which is normal
     const created = (await client.json('/editor/api/drafts', { method: 'POST' })).data.draft;
     const fields = article({ title: 'Fresh from the editor', slug: 'fresh-from-the-editor' });
     const pull = await publish(await save({ ...created, fields }, {}));
@@ -363,8 +363,8 @@ test('each private copy of a published article stays within reach, through a pul
     github.merge(pull);
     serve([entry, { title: fields.title, lang: 'en', path: `/posts/${fields.slug}/`, source: `${fields.slug}.en.md` }]);
     await fresh.after(() => page.reload());
-    assert.deepEqual(await fresh.says(), { drafts: [], rows: 1, copies: [`Submitted in pull request #${pull}`] });
-    await fresh.row.getByRole('link', { name: 'Resume' }).click();
+    assert.deepEqual(await fresh.says(), { drafts: [`English, submitted in pull request #${pull}`], rows: 1, copies: [] });
+    await page.locator('#drafts li', { hasText: fields.title }).locator('a').click();
     await page.locator('#publish-state', { hasText: 'Merged' }).waitFor();
     await fresh.after(fresh.back);
     assert.deepEqual(await fresh.says(), { drafts: [], rows: 1, copies: [] });
@@ -383,6 +383,55 @@ test('each private copy of a published article stays within reach, through a pul
     serve([entry]);
     await fresh.after(() => page.reload());
     assert.deepEqual(await fresh.says(), { drafts: ['English, published, no unpublished changes'], rows: 0, copies: [] }, 'the site does not list it yet');
+  } finally {
+    editor.site.handler = null;
+    await context.close();
+  }
+});
+
+test('a first publication stays in Drafts when another change publishes an article in the same file', async () => {
+  const { github } = editor;
+  const title = 'Two articles, one file';
+  const fields = article({ title, slug: 'two-articles-one-file', body: 'Mine.' });
+  const source = `${fields.slug}.en.md`;
+  const { context, page } = await signedIn();
+  const client = editor.client();
+  await client.signIn(owner.login);
+  /** @param {any} draft @param {object} changes */
+  const save = async (draft, changes) => (await client.json(`/editor/api/drafts/${draft.id}`, { method: 'PUT', body: { revision: draft.revision, fields: { ...draft.fields, ...changes } } })).data.draft;
+  try {
+    const mine = await save((await client.json('/editor/api/drafts', { method: 'POST' })).data.draft, fields);
+    const number = (await client.json(`/editor/api/drafts/${mine.id}/publish`, { method: 'POST', body: { revision: mine.revision } })).data.pull.number;
+    github.push('main', { [`content/posts/${source}`]: articleFile({ ...fields, body: 'Theirs.' }).content });
+    serve([{ title, lang: 'en', path: `/posts/${fields.slug}/`, source }]);
+
+    // the same file, language and title, but never a version of the article on the site
+    const { row, after, back, says } = listPage(page, title);
+    await after(() => page.reload());
+    assert.deepEqual(await says(), { drafts: [`English, submitted in pull request #${number}`], rows: 1, copies: [] });
+    await save(mine, { body: 'Mine, again.' });
+    await after(() => page.reload());
+    const newer = `English, submitted in pull request #${number}, with newer private changes`;
+    assert.deepEqual(await says(), { drafts: [newer], rows: 1, copies: [] });
+
+    // Edit opens the article on the site, and its changes go to its own row
+    await row.getByRole('button', { name: 'Edit' }).click();
+    await page.waitForURL(/#\/drafts\/[0-9a-f]{16}$/);
+    assert.ok(!page.url().endsWith(mine.id), 'not the first publication');
+    await page.locator('#publish-state', { hasText: 'Published.' }).waitFor();
+    assert.equal(await page.locator('#body').inputValue(), 'Theirs.\n');
+    await page.locator('#body').fill('Theirs, edited.');
+    await after(back);
+    assert.deepEqual(await says(), { drafts: [newer], rows: 1, copies: ['Unpublished changes'] });
+
+    // the first publication keeps its text, also after someone closes its pull request
+    github.pulls.get(number).state = 'closed';
+    await page.locator('#drafts li', { hasText: title }).locator('a').click();
+    await page.locator('#publish-state', { hasText: 'was closed without merging' }).waitFor();
+    assert.ok(page.url().endsWith(mine.id));
+    assert.equal(await page.locator('#body').inputValue(), 'Mine, again.');
+    await after(back);
+    assert.deepEqual(await says(), { drafts: ['English, private draft'], rows: 1, copies: ['Unpublished changes'] });
   } finally {
     editor.site.handler = null;
     await context.close();

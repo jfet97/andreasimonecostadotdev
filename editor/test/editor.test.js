@@ -1141,6 +1141,17 @@ describe('editing published articles', () => {
     assert.equal(reused.data.draft.id, next.id);
     assert.equal(reused.data.draft.submission.state, 'closed');
     assert.equal(reused.data.draft.fields.description, 'Mine too.');
+
+    // a first publication that merged is the article on the site, also when the editor has not seen the merge yet
+    const fields = article({ title: 'Merged on GitHub', slug: 'merged-on-github' });
+    const added = (await save(client, (await client.json('/editor/api/drafts', { method: 'POST' })).data.draft, fields)).data.draft;
+    github.merge((await publish(client, added)).data.pull.number);
+    const source = `${fields.slug}.en.md`;
+    serve({ posts: [{ title: fields.title, date: fields.date, lang: 'en', path: `/posts/${fields.slug}/`, source }] });
+    const merged = await open(client, source);
+    assert.equal(merged.status, 200, JSON.stringify(merged.data));
+    assert.equal(merged.data.draft.id, added.id);
+    assert.equal(merged.data.draft.submission.state, 'merged');
   });
 
   test('never writes over a change that someone pushed to the pull request branch', async () => {
