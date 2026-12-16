@@ -37,5 +37,17 @@ runs:
           -p 127.0.0.1::8080 "$SITE_IMAGE")
         trap 'docker stop "$container"' EXIT
         address=$(docker port "$container" 8080/tcp)
-        curl --fail --silent --show-error --retry 8 --retry-connrefused --retry-delay 1 "http://$address/healthz"
+        if ! curl --fail --silent --show-error --retry 8 --retry-all-errors --retry-delay 1 --max-time 4 \
+          "http://$address/healthz"; then
+          docker logs "$container"
+          exit 1
+        fi
         node scripts/smoke-site.mjs "http://$address"
+    # a server that counts page loads takes the files for it from this image, so a release needs these checks too
+    - name: Verify page-load counting and its updates with the image
+      shell: bash
+      env:
+        SITE_IMAGE: ${{ inputs.image }}
+      run: |
+        npm run test:analytics -- "$SITE_IMAGE"
+        npm run test:analytics-update -- "$SITE_IMAGE"

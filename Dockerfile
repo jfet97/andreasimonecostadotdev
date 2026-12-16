@@ -39,3 +39,7 @@ CMD ["node", "editor/server/main.js"]
 FROM origin AS website
 COPY deploy/site.nginx.conf /etc/nginx/conf.d/default.conf
 COPY dist/ /usr/share/nginx/html/
+# Files for a server that counts page loads, which takes them from the image it runs (see deploy/analytics.md).
+# They are outside the web root, and nothing in this image uses them.
+COPY deploy/site-analytics.py deploy/analytics-settings.sql deploy/analytics.nginx.conf deploy/compose.analytics.yaml \
+    deploy/compose.analytics-site.yaml scripts/analytics/collector.mjs /usr/share/site-analytics/
