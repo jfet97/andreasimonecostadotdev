@@ -106,8 +106,13 @@ then `http://localhost:8085`:
 ssh -N -L 8085:127.0.0.1:8085 <server>
 ```
 
-Do not give it a public route. GoatCounter always accepts unauthenticated page loads at `/count`, so
-whoever reaches the port can add false numbers: here, users of the server and the collector.
+Keep this loopback path for recovery. To offer the owner an HTTPS sign-in from outside the server,
+use a reverse proxy on a bridge shared only with GoatCounter. Keep anonymous dashboard access off,
+use one owner account and preserve GoatCounter's login limiter by stripping untrusted client-IP
+override headers at the proxy. The public route must exclude collection, the API, signup, account
+management, password recovery, export, diagnostic and contact routes. Reject `POST /` so an empty
+database cannot accept first-run setup over the public route. GoatCounter accepts unauthenticated
+page loads at `/count` on its own listener. Keep that listener reachable only by trusted peers.
 
 The collector's network is internal: no default route and no names from outside. GoatCounter is also on
 a second network, which Docker needs for the loopback port. That network has no address translation, so

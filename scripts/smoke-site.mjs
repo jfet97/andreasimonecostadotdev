@@ -25,11 +25,11 @@ await image.body?.cancel();
 
 const editions = [
   {
-    lang: 'en', home: '/', archive: '/posts/', feed: '/index.xml', sitemap: '/en/sitemap.xml',
+    lang: 'en', home: '/', archive: '/posts/', feed: '/index.xml', sitemap: '/en/sitemap.xml', privacy: '/privacy/',
     article: '/posts/what-the-heck-is-a-homomorphic-mapped-type/', source: 'What the heck is a homomorphic mapped type?.en.md',
   },
   {
-    lang: 'it', home: '/it/', archive: '/it/posts/', feed: '/it/index.xml', sitemap: '/it/sitemap.xml',
+    lang: 'it', home: '/it/', archive: '/it/posts/', feed: '/it/index.xml', sitemap: '/it/sitemap.xml', privacy: '/it/privacy/',
     article: '/it/posts/che-diamine-%C3%A8-un-mapped-type-omomorfo/', source: 'Che diamine è un mapped type omomorfo?.it.md',
   },
 ];
@@ -62,9 +62,18 @@ for (const edition of editions) {
   assert.equal(listed?.source, edition.source, `/posts.json should name the file of ${edition.article}`);
   const home = await (await get(edition.home)).text();
   assert.ok(home.includes('href="/editor/"'), `${edition.home} should link to the editor`);
+  assert.ok(home.includes(`href="${edition.privacy}"`), `${edition.home} should link to its privacy notice`);
+  const notice = await (await get(edition.privacy)).text();
+  assert.ok(notice.includes(`<html lang="${edition.lang}"`), `wrong language for ${edition.privacy}`);
+  assert.ok(
+    notice.includes(`hreflang="${alternate.lang}" href="${canonicalOrigin}${alternate.privacy}"`),
+    `missing alternate for ${edition.privacy}`,
+  );
+  const sitemap = await (await get(edition.sitemap)).text();
+  assert.ok(sitemap.includes(`<loc>${canonicalOrigin}${edition.privacy}</loc>`), `missing ${edition.privacy} in the sitemap`);
 
-  for (const path of [edition.feed, edition.sitemap]) {
-    const xml = await (await get(path)).text();
+  const feed = await (await get(edition.feed)).text();
+  for (const [path, xml] of [[edition.feed, feed], [edition.sitemap, sitemap]]) {
     assert.ok(xml.includes(canonical), `${path} should link to the public article`);
     assert.ok(!xml.includes(draft), `${path} should exclude drafts`);
   }
