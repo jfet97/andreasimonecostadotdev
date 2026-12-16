@@ -224,9 +224,11 @@ site-analytics upgrade-goatcounter
 ```
 
 When you change these files in the repository, keep them working with the GoatCounter version before,
-as a server may still wait for its migration. `compose.analytics.yaml` may not contain the words `include`,
-`extends`, `env_file` or `label_file`, a backslash or an exclamation mark, not even in a comment: with them
-a release could read other files of the server. Changes to `analytics-settings.sql` reach new
+as a server may still wait for its migration. Both release Compose files must use ASCII and may not
+contain `include`, `extends`, `env_file`, `label_file`, a backslash or an exclamation mark. The website
+fragment may use only the two analytics mount variables. The analytics project receives only Docker
+client and `ANALYTICS_*` environment settings and does not load a local `.env` file. Changes to
+`analytics-settings.sql` reach new
 installations only. A new redirect in `astro.config.mjs` also belongs in `$analytics_page` in
 `analytics.nginx.conf`; the test below fails until then.
 

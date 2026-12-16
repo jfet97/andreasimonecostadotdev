@@ -53,6 +53,7 @@ PINNED = re.compile(r"[^@\s]+@sha256:[0-9a-f]{64}")
 # Compose resolves these while it renders, so the rendering would not show that a release read a file of the server.
 # Without a backslash and a tag, YAML can't spell one of these words in another way.
 HIDDEN = (b"include", b"extends", b"env_file", b"label_file", b"\\", b"!")
+DOCKER_ENV = {"PATH", "HOME", "DOCKER_CONFIG", "DOCKER_CONTEXT", "DOCKER_HOST", "DOCKER_TLS_VERIFY", "DOCKER_CERT_PATH"}
 
 
 class Fail(Exception):
@@ -145,6 +146,13 @@ def bare(mount):
     return {key: value for key, value in mount.items() if value not in ({}, {"create_host_path": False})}
 
 
+def compose_source(path):
+    source = path.read_bytes()
+    if not source.isascii() or any(word in source for word in HIDDEN):
+        raise Fail(f"{path.name} of the release may not use include, extends, env_file, label_file, \\ or !")
+    return source
+
+
 class Server:
     def __init__(self, config):
         values = read_config(config)
@@ -205,7 +213,7 @@ class Server:
     # Docker
 
     def docker(self, *args, env=None, check=True, what=None, **options):
-        result = subprocess.run(["docker", *args], env=env or self.env, **options)
+        result = subprocess.run(["docker", *args], env=self.env if env is None else env, **options)
         if check and result.returncode:
             raise Fail(f"{what or 'docker ' + args[0]} failed")
         return result
@@ -250,11 +258,18 @@ class Server:
             what=f"docker compose {args[0]} of the site", **options)
 
     def stats_command(self, release):
-        return ["compose", "-p", self.project, "-f", str(self.bundles / release["bundle"] / "compose.analytics.yaml")]
+        return [
+            "compose", "--env-file", os.devnull, "-p", self.project,
+            "-f", str(self.bundles / release["bundle"] / "compose.analytics.yaml"),
+        ]
+
+    def stats_environment(self, release):
+        return {key: value for key, value in self.environment(release).items()
+                if key in DOCKER_ENV or key.startswith("ANALYTICS_")}
 
     def stats(self, release, *args, **options):
         return self.docker(
-            *self.stats_command(release), *args, env=self.environment(release),
+            *self.stats_command(release), *args, env=self.stats_environment(release),
             what=f"docker compose {args[0]} of the statistics", **options)
 
     def goatcounter(self, release, program, *args, **options):
@@ -313,12 +328,18 @@ class Server:
 
     def check_site(self, release):
         """The release may add its two mounts to the website, and nothing else."""
+        folder = self.bundles / release["bundle"]
+        source = compose_source(folder / "compose.analytics-site.yaml")
+        # the host overlays still get their own variables; the release fragment only needs these two
+        remaining = re.sub(rb"\$\{(?:ANALYTICS_NGINX_CONF|ANALYTICS_VOLUMES)(?::[?\-][^{}$]*)?\}", b"", source)
+        if b"$" in remaining:
+            raise Fail("the site file of the release may only use its analytics mount variables")
         renderings = []
         for variant in ({**release, "bundle": None}, release):
             output = self.site(variant, "config", "--format", "json", stdout=PIPE, text=True).stdout
             renderings.append(json.loads(output))
         own, full = renderings
-        configuration = self.bundles / release["bundle"] / "analytics.nginx.conf"
+        configuration = folder / "analytics.nginx.conf"
         mounts = [
             {"type": "bind", "source": str(configuration), "target": "/etc/nginx/conf.d/analytics.conf",
              "read_only": True},
@@ -382,9 +403,7 @@ class Server:
     def check_stats(self, release):
         """The analytics file comes from the release and root's Docker applies it: allow only what is known."""
         folder = self.bundles / release["bundle"]
-        source = (folder / "compose.analytics.yaml").read_bytes()
-        if not source.isascii() or any(word in source for word in HIDDEN):
-            raise Fail("compose.analytics.yaml of the release may not use include, extends, env_file, \\ or !")
+        compose_source(folder / "compose.analytics.yaml")
         output = self.stats(release, "config", "--format", "json", stdout=PIPE, text=True).stdout
         config = json.loads(output)
         services, rest = self.expected(folder)
@@ -646,10 +665,15 @@ class Server:
         if not target:
             raise Fail("there is nothing older to go back to")
         images = [target["image"]]
+        held = None
         if target["bundle"]:
             if not self.intact(target["bundle"]):
                 raise Fail("the files of the previous release are not complete any more")
             images += [service["image"] for service in self.check_stats(target)["services"].values()]
+            if state["held"]:
+                wanted = self.check_stats({**target, "goatcounter": None})["services"]["goatcounter"]["image"]
+                if wanted == state["held"]["image"] and wanted != target["goatcounter"]:
+                    held = state["held"]
         for image in images:
             if not self.have_image(image):
                 raise Fail(f"{image} is not on this server any more")
@@ -658,7 +682,7 @@ class Server:
         if failed:
             self.put(left)
             raise Fail(f"could not go back ({failed[0]}); kept the current release")
-        state.update(current=target, previous=None, rejected=left["image"])
+        state.update(current=target, previous=None, rejected=left["image"], held=held)
         self.save(state)
         self.remember_database(target["goatcounter"])
         print("site-analytics: went back to the previous release; the next new release is applied as usual")
@@ -812,7 +836,8 @@ class Server:
 
     def compose(self, args):
         release = self.stats_release()
-        os.execvpe("docker", ["docker", *self.stats_command(release), *args], self.environment(release))
+        self.check_stats(release)
+        os.execvpe("docker", ["docker", *self.stats_command(release), *args], self.stats_environment(release))
 
 
 class Parser(argparse.ArgumentParser):

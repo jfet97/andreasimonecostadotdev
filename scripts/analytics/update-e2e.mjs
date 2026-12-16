@@ -489,6 +489,9 @@ async function main(bundle) {
   await counting(first);
   assert.ok(goatcounter().Config.Image.includes(oldDigest));
   assert.match(ok('compose', 'ps', '--services'), /^goatcounter$/m);
+  const statisticsEnv = ok('compose', 'config', '--environment');
+  assert.match(statisticsEnv, /^ANALYTICS_PORT=/m);
+  assert.doesNotMatch(statisticsEnv, /^SITE_HOST=/m, 'statistics Compose cannot interpolate host settings');
   const bundles = ls(join(stateDir, 'bundles'));
   assert.equal(bundles.length, 1, 'unused bundles go away');
   assert.deepEqual(releaseTags(), [releaseTag(before), releaseTag(first)].sort());
@@ -641,12 +644,16 @@ async function main(bundle) {
       add(fragment, /^ {2}website:\n/m, '    user: "0:0"\n')],
     ['another file as the nginx fragment', 'compose.analytics-site.yaml',
       edit(fragment, /source: \$\{ANALYTICS_NGINX_CONF.*$/m, 'source: /etc/hostname')],
+    ['a host variable in the website fragment', 'compose.analytics-site.yaml',
+      edit(fragment, /name: \$\{ANALYTICS_VOLUMES.*$/m, 'name: ${SITE_PROJECT}-spool'),
+      /only use its analytics mount variables/],
     ['no bundle'],
   ];
   still = unchanged();
-  for (const [number, [what, file, content]] of refused.entries()) {
+  for (const [number, [what, file, content, message]] of refused.entries()) {
     await publish(build(`refused-${number}`, file && { ...olderFiles, [file]: content }));
-    fails('update');
+    const failure = fails('update');
+    if (message) assert.match(failure, message);
     assert.deepEqual(unchanged(), still, what);
   }
   await counting(older);
@@ -673,6 +680,8 @@ async function main(bundle) {
   await counting(fourth);
   assert.equal(state().rejected, older.id);
   assert.equal(state().previous, null);
+  assert.equal(state().held, null, 'the rolled-back release cannot leave its database upgrade behind');
+  assert.match(ok('upgrade-goatcounter'), /no GoatCounter upgrade waits/);
   still = unchanged();
   assert.match(fails('rollback'), /nothing|no (older|previous|earlier)/i);
   assert.deepEqual(unchanged(), still);
