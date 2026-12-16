@@ -49,6 +49,7 @@ const nav = [
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="description" content={description} />
     {draft && <meta name="robots" content="noindex, nofollow" />}
+    {Astro.url.pathname === '/' && <meta name="google-site-verification" content="f92urTX5rxJTSoEumJSfVIKd7TXRRU8lqHUJycZFyC8" />}
     <title>{title ? `${title} | ${author}` : author}</title>
     <link rel="icon" href={favicon.src} type="image/png" sizes="32x32" />
     <link rel="canonical" href={canonical} />
