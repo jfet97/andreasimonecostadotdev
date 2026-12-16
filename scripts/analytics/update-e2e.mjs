@@ -259,7 +259,8 @@ const total = () => Object.values(expected).reduce((sum, count) => sum + count, 
 
 /** Waits for the page loads to arrive; `stay` waits long enough to see one that arrives twice. */
 async function counted(what, stay = false) {
-  const deadline = Date.now() + 45_000;
+  // a page load just after the hour waits up to a minute for the collector to close the previous hour
+  const deadline = Date.now() + 90_000;
   while (!isDeepStrictEqual(stored(), expected) && Date.now() < deadline) await sleep(1000);
   // GoatCounter writes every 10 seconds
   if (stay) await sleep(12_000);
