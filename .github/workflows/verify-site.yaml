@@ -29,3 +29,5 @@ jobs:
       - uses: ./.github/actions/build-site
         with:
           image: personal-site:pr
+      - name: Verify page-load counting with the built image
+        run: npm run test:analytics -- personal-site:pr

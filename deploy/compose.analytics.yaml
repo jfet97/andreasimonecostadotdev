@@ -1,0 +1,96 @@
+# Private page-load statistics: GoatCounter and the collector that feeds it. See analytics.md before the first start.
+x-service: &service
+  restart: unless-stopped
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  pids_limit: 64
+  cpus: 0.5
+  logging:
+    driver: local
+    options:
+      max-size: "2m"
+      max-file: "3"
+
+services:
+  goatcounter:
+    <<: *service
+    # v2.7.0, multi-platform index with linux/arm64
+    image: arp242/goatcounter:2.7.0@sha256:791df3317bf5ce379511181a4802aaf29127a318b372d4fe39ec59e1c5af44be
+    # without the image's -automigrate: an upgrade changes the database only after a backup
+    command: [serve, "-listen=:8080"]
+    user: "1000:1000"
+    mem_limit: 192m
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,noexec,size=32m,mode=1777
+    volumes:
+      - data:/home/goatcounter/goatcounter-data
+    # the dashboard, on the server's loopback only; reach it through an SSH tunnel
+    ports:
+      - "127.0.0.1:${ANALYTICS_PORT:-8085}:8080"
+    networks: [ingest, owner]
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, http://127.0.0.1:8080/status]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
+      start_interval: 1s
+
+  collector:
+    <<: *service
+    # Node.js 24.24.0 on Alpine, multi-platform index with linux/arm64
+    image: node:24.24.0-alpine@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f
+    entrypoint: [node, --max-old-space-size=48, /app/collector.mjs]
+    # its own user, in the group of the site's nginx, which owns the spool
+    user: "10002:101"
+    mem_limit: 128m
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,noexec,size=1m,mode=1777
+    volumes:
+      - type: bind
+        source: ${ANALYTICS_COLLECTOR:-../scripts/analytics/collector.mjs}
+        target: /app/collector.mjs
+        read_only: true
+        bind:
+          create_host_path: false
+      - spool:/var/spool/analytics
+    secrets: [analytics_token]
+    environment:
+      GOATCOUNTER_URL: http://goatcounter:8080
+      TOKEN_FILE: /run/secrets/analytics_token
+      SPOOL_DIR: /var/spool/analytics
+    networks: [ingest]
+    healthcheck:
+      # the collector touches this file after each pass that leaves nothing waiting
+      test: [CMD-SHELL, 'test -n "$$(find /tmp/alive -mmin -3)"']
+      interval: 60s
+      timeout: 3s
+      retries: 3
+      start_period: 30s
+
+secrets:
+  analytics_token:
+    file: ${ANALYTICS_TOKEN_FILE:?Set ANALYTICS_TOKEN_FILE to the private file with the collector token}
+
+volumes:
+  data:
+    name: personal-site-analytics-data
+  # In memory: no wear on the disk, and a burst of requests can't fill it. It lives while one of the containers
+  # that use it runs. The site's nginx (101:101) writes, the collector reads and deletes through the group.
+  spool:
+    name: personal-site-analytics-spool
+    driver: local
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: size=8m,uid=101,gid=101,mode=0770,nosuid,nodev,noexec
+
+networks:
+  # only the collector and GoatCounter, with no way out
+  ingest:
+    internal: true
+  # lets Docker publish the loopback port; without masquerading GoatCounter can't reach the internet
+  owner:
+    driver_opts:
+      com.docker.network.bridge.enable_ip_masquerade: "false"
