@@ -1,5 +1,6 @@
 /*
  * Runs the real pipeline in disposable containers: site image, nginx fragment, collector and GoatCounter.
+ * update-e2e.mjs covers how a server installs and updates it.
  * Usage: node scripts/analytics/e2e.mjs <site image>. Everything in it is synthetic and goes away at the end.
  */
 import assert from 'node:assert/strict';
@@ -24,28 +25,28 @@ const spoolDir = '/var/spool/analytics';
 writeFileSync(tokenFile, 'not-yet\n');
 // the container's user reads it; the folder itself is private
 chmodSync(tokenFile, 0o644);
-writeFileSync(join(dir, 'analytics.yaml'), `
-services:
-  collector:
-    environment: { INTERVAL_SECONDS: "1" }
-volumes:
-  data: { name: ${run}-data }
-  spool: { name: ${run}-spool }
-`);
 writeFileSync(join(dir, 'site.yaml'), `
 services:
   website:
     ports: ["127.0.0.1:0:8080"]
-volumes:
-  analytics-spool: { name: ${run}-spool }
 networks:
   ingress: { external: false, name: ${run}-site }
 `);
 
-const env = { ...process.env, SITE_IMAGE: image, SITE_HOST: 'site.test', ANALYTICS_TOKEN_FILE: tokenFile, ANALYTICS_PORT: '0' };
+const env = {
+  ...process.env,
+  SITE_IMAGE: image,
+  SITE_HOST: 'site.test',
+  ANALYTICS_NGINX_CONF: join(deploy, 'analytics.nginx.conf'),
+  ANALYTICS_COLLECTOR: join(import.meta.dirname, 'collector.mjs'),
+  ANALYTICS_TOKEN_FILE: tokenFile,
+  ANALYTICS_VOLUMES: run,
+  ANALYTICS_PORT: '0',
+  ANALYTICS_INTERVAL_SECONDS: '1',
+};
 const docker = (...args) => execFileSync('docker', args, { env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
 const compose = (project, ...files) => (...args) => docker('compose', '-p', `${run}-${project}`, ...files.flatMap((file) => ['-f', resolve(deploy, file)]), ...args);
-const analytics = compose('analytics', 'compose.analytics.yaml', join(dir, 'analytics.yaml'));
+const analytics = compose('analytics', 'compose.analytics.yaml');
 const site = compose('site', 'compose.yaml', 'compose.analytics-site.yaml', join(dir, 'site.yaml'));
 // the same one-off container that the first installation uses
 const goatcounter = (...args) => analytics('run', '--rm', '--no-deps', '-T', 'goatcounter', ...args);
@@ -83,7 +84,8 @@ const stored = () => ({
 /** Waits for the page loads to arrive, then long enough to see one that arrives twice. */
 async function settle(what) {
   const total = (counts) => Object.values(counts.pages).reduce((sum, count) => sum + count, 0);
-  const deadline = Date.now() + 60_000;
+  // at the end of an hour the collector waits for another minute before it opens the next file
+  const deadline = Date.now() + 90_000;
   while (total(stored()) < total(expected) && Date.now() < deadline) await sleep(1000);
   // GoatCounter writes every 10 seconds
   await sleep(13_000);
@@ -244,35 +246,30 @@ async function main() {
   const overview = await call(dashboard(), '/', { headers: { Cookie: cookie } });
   assert.equal(overview.status, 200);
   assert.match(overview.text, /owner@analytics\.test|\/user\/logout/);
-  const backup = 'goatcounter-data/backup.sqlite3';
-  analytics('exec', '-T', 'goatcounter', 'goatcounter', 'db', 'query', '-format=exec', `vacuum into '${backup}'`);
-  const copied = analytics('exec', '-T', 'goatcounter', 'goatcounter', 'db', 'query', `-db=sqlite+${backup}`, '-format=json', 'select sum(total) as total from hit_counts');
-  assert.equal(Number(rows(copied)[0].total), Object.values(expected.pages).reduce((sum, count) => sum + count, 0));
-  console.log('ok: the owner signs in, and a backup holds everything');
+  console.log('ok: the owner signs in');
 
-  // a new token: the old one stops working, and what came in between waits
-  analytics('exec', '-T', 'goatcounter', 'goatcounter', 'db', 'query', '-format=exec', "delete from api_tokens where name = 'collector'");
-  assert.equal((await post({ Authorization: `Bearer ${collectorToken}` })).status, 401);
-  await load('/');
-  expectLoad('/');
-  await sleep(3000);
-  analytics('exec', '-T', 'goatcounter', 'goatcounter', 'db', 'create', 'apitoken', '-user=1', '-name=collector', '-perm=count');
-  const newToken = query("select token from api_tokens where name = 'collector'")[0].token;
-  assert.notEqual(newToken, collectorToken);
-  writeFileSync(tokenFile, newToken);
-  analytics('up', '-d', '--wait', '--force-recreate', '--no-deps', 'collector');
-  await settle('a new token loses nothing');
-
-  // a full spool: the site serves, the collector restarts and goes on
-  inWebsite('sh', '-c', `dd if=/dev/zero of=${spoolDir}/fill bs=64k 2>/dev/null || true`);
-  assert.match(inWebsite('df', spoolDir), /100%/);
-  for (let index = 0; index < 100; index += 1) assert.equal((await load('/', { 'User-Agent': 'curl/8' })).status, 200);
+  // A full spool: the site serves pages that count, and loses what finds no room in the hour's file. The collector
+  // restarts and goes on. The comparison needs one file, so it stays away from the end of an hour.
+  while ([58, 59, 0, 1].includes(new Date().getUTCMinutes())) await sleep(5000);
+  const before = spool().length;
+  // in two steps, so that not even a part of a block stays free
+  inWebsite('sh', '-c', `for size in 64k 1; do dd if=/dev/zero bs=$size 2>/dev/null >> ${spoolDir}/fill; done; true`);
+  assert.match(inWebsite('df', spoolDir), /\s0\s+100%/);
+  for (let index = 0; index < 200; index += 1) assert.equal((await load(encodeURI(italian))).status, 200);
+  const written = spool().slice(before).split('\n').slice(0, -1).length;
+  assert.ok(written < 200, 'the spool was not full');
   analytics('restart', 'collector');
   analytics('up', '-d', '--wait', 'collector');
   inWebsite('sh', '-c', `: > ${spoolDir}/fill`);
-  await load('/it/');
-  expectLoad('/it/');
-  await settle('a full spool stops nothing');
+  // the first line after the full spool can continue one that was cut off
+  for (let index = 0; index < 3; index += 1) await load('/it/');
+  for (const line of spool().slice(before).split('\n').slice(0, -1)) {
+    try {
+      expectLoad(JSON.parse(line).page);
+    } catch { /* cut off: the collector skips it too */ }
+  }
+  assert.match(spool(), /(?:\{"page":"\/it\/".*\n){2}$/, 'counting goes on');
+  await settle(`a full spool stops nothing (${200 - written} of 200 page loads found no room)`);
 
   // what the containers may do
   const owned = { goatcounter: ['1000', '1000'], collector: ['10002', '101'] };
@@ -282,11 +279,10 @@ async function main() {
     assert.match(status, /CapEff:\s+0+\nCapBnd:\s+0+\n/);
     assert.match(status, /NoNewPrivs:\s+1\nSeccomp:\s+2\n/);
     assert.throws(() => analytics('exec', '-T', service, 'sh', '-c', 'echo > /etc/probe'), service);
-    // Docker Desktop translates the addresses of GoatCounter's second network itself: only Linux can prove this one
-    if (service === 'collector' || process.platform === 'linux') {
-      assert.throws(() => analytics('exec', '-T', service, 'wget', '-q', '-T', '4', '-O', '/dev/null', 'http://1.1.1.1/'), service);
-    } else console.log('skipped: the way out of GoatCounter (needs Linux)');
   }
+  // the collector has no default route and no names from outside; GoatCounter is not isolated like this
+  assert.doesNotMatch(analytics('exec', '-T', 'collector', 'cat', '/proc/net/route'), /^\S+\s+00000000\s/m);
+  assert.throws(() => analytics('exec', '-T', 'collector', 'nslookup', '-timeout=3', 'example.com'), ({ stdout, stderr }) => /NXDOMAIN|SERVFAIL|REFUSED|can't find/.test(stdout + stderr));
   assert.throws(() => inWebsite('wget', '-q', '-T', '4', '-O', '/dev/null', 'http://goatcounter:8080/status'), 'the site cannot reach GoatCounter');
   const published = (service) => {
     const [container] = JSON.parse(docker('inspect', analytics('ps', '-q', service).trim()));
@@ -305,7 +301,7 @@ async function main() {
   analytics('exec', '-T', 'goatcounter', 'sh', '-c', '! grep -l -e marker -e Mozilla -e 192.0.2.7 goatcounter-data/*');
   const logs = analytics('logs', '--no-color', 'goatcounter', 'collector');
   assert.doesNotMatch(logs, /marker|Mozilla|\/posts\/|example\.org/);
-  for (const secret of [password, collectorToken, newToken, otherToken]) assert.ok(!logs.includes(secret), 'a log holds a credential');
+  for (const secret of [password, collectorToken, otherToken]) assert.ok(!logs.includes(secret), 'a log holds a credential');
   console.log('ok: no address, agent, query or referring path in the database and the logs');
 }
 

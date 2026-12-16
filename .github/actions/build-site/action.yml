@@ -39,3 +39,11 @@ runs:
         address=$(docker port "$container" 8080/tcp)
         curl --fail --silent --show-error --retry 8 --retry-connrefused --retry-delay 1 "http://$address/healthz"
         node scripts/smoke-site.mjs "http://$address"
+    # a server that counts page loads takes the files for it from this image, so a release needs these checks too
+    - name: Verify page-load counting and its updates with the image
+      shell: bash
+      env:
+        SITE_IMAGE: ${{ inputs.image }}
+      run: |
+        npm run test:analytics -- "$SITE_IMAGE"
+        npm run test:analytics-update -- "$SITE_IMAGE"

@@ -15,7 +15,7 @@ jobs:
   verify:
     name: Verify site
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 10
+    timeout-minutes: 20
     env:
       ASTRO_TELEMETRY_DISABLED: 1
       PUBLIC_OCAML_PLAYGROUND_URL: ${{ vars.PUBLIC_OCAML_PLAYGROUND_URL }}
@@ -29,5 +29,3 @@ jobs:
       - uses: ./.github/actions/build-site
         with:
           image: personal-site:pr
-      - name: Verify page-load counting with the built image
-        run: npm run test:analytics -- personal-site:pr

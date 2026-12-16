@@ -3,7 +3,7 @@ services:
   website:
     volumes:
       - type: bind
-        source: ${ANALYTICS_NGINX_CONF:-./analytics.nginx.conf}
+        source: ${ANALYTICS_NGINX_CONF:?Set ANALYTICS_NGINX_CONF to analytics.nginx.conf}
         target: /etc/nginx/conf.d/analytics.conf
         read_only: true
         bind:
@@ -14,4 +14,4 @@ volumes:
   # compose.analytics.yaml creates it
   analytics-spool:
     external: true
-    name: personal-site-analytics-spool
+    name: ${ANALYTICS_VOLUMES:-personal-site-analytics}-spool

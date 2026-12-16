@@ -3,6 +3,14 @@
 !dist/**
 !deploy/
 !deploy/site.nginx.conf
+!deploy/site-analytics.py
+!deploy/analytics-settings.sql
+!deploy/analytics.nginx.conf
+!deploy/compose.analytics.yaml
+!deploy/compose.analytics-site.yaml
+!scripts/
+!scripts/analytics/
+!scripts/analytics/collector.mjs
 !playground/
 !playground/server/
 !playground/server/nginx.conf.template
