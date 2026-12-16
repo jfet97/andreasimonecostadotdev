@@ -1,0 +1,15 @@
+# no AI training
+User-agent: __usage_ai-training
+User-agent: GPTBot
+User-agent: ClaudeBot
+User-agent: Google-Extended
+User-agent: Applebot-Extended
+User-agent: CCBot
+User-agent: meta-externalagent
+Disallow: /
+
+# everyone else, including AI search and pages fetched for a user
+User-agent: *
+Allow: /
+
+Sitemap: https://andreasimonecosta.dev/sitemap.xml
