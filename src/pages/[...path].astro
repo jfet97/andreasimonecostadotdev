@@ -45,7 +45,7 @@ const InfoContent = info?.Content;
   </SiteLayout>
 )}
 {page.kind === 'info' && InfoContent && (
-  <SiteLayout {lang} {alternate} title={page.entry.data.title} description={page.entry.data.description} section={page.entry.data.slug === 'courses' ? 'courses' : 'about'}>
+  <SiteLayout {lang} {alternate} title={page.entry.data.title} description={page.entry.data.description} section={page.entry.data.slug === 'courses' ? 'courses' : page.entry.data.slug === 'about-me' ? 'about' : undefined}>
     <header class="index-heading"><h1>{page.entry.data.title}<span>.</span></h1></header>
     <div class="prose info-content">
       <InfoContent />

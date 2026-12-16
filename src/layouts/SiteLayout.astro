@@ -100,12 +100,13 @@ const nav = [
         <small>© {year} {author}</small>
         <small>P.IVA IT01412620450</small>
       </div>
-      <nav aria-label={lang === 'en' ? 'External links' : 'Link esterni'}>
+      <nav aria-label={lang === 'en' ? 'Footer links' : 'Link a piè di pagina'}>
         <a href="https://github.com/jfet97">GitHub</a>
         <a href="https://www.linkedin.com/in/andrea-simone-costa/">LinkedIn</a>
         <a rel="me" href="https://fosstodon.org/@andreasimonecosta">Mastodon</a>
         <a class="visually-hidden" rel="me" href="https://mastodon.social/@andreasimonecosta" tabindex="-1">Mastodon.social</a>
         <a href={feed}>{labels.subscribe}</a>
+        <a href={localPath(lang, '/privacy/')}>{labels.privacy}</a>
       </nav>
     </footer>
     <script>

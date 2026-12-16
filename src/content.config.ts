@@ -28,7 +28,7 @@ const posts = defineCollection({
 
 const pages = defineCollection({
   loader: glob({ base: './content', pattern: '*.md', generateId: ({ entry }) => entry }),
-  schema: z.object({ ...common, slug: z.enum(['about-me', 'courses']) }),
+  schema: z.object({ ...common, slug: z.enum(['about-me', 'courses', 'privacy']) }),
 });
 
 export const collections = { posts, pages };
