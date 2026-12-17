@@ -13,18 +13,31 @@ runs:
         cache: npm
     - run: npm ci
       shell: bash
-    - run: npm test
-      shell: bash
+    # without --with-deps: GitHub's runner image already has the system libraries
     - name: Install the browser that renders Mermaid diagrams
-      run: npx playwright install --with-deps chromium-headless-shell
-      shell: bash
-    - run: npm run check
+      run: npx playwright install chromium-headless-shell
       shell: bash
     - run: npm run build
       shell: bash
-    # the header test serves the built site
-    - run: npm run test:editor
+    # the editor's header test serves the built site
+    - name: Check and test at the same time
       shell: bash
+      run: |
+        declare -A running
+        for script in test check test:editor; do
+          npm run "$script" > "$RUNNER_TEMP/$script.log" 2>&1 &
+          running[$script]=$!
+        done
+        failed=0
+        for script in "${!running[@]}"; do
+          result=passed
+          wait "${running[$script]}" || { result=failed; failed=1; }
+          echo "::group::npm run $script: $result"
+          cat "$RUNNER_TEMP/$script.log"
+          echo '::endgroup::'
+          if [ "$result" = failed ]; then echo "::error::npm run $script failed"; fi
+        done
+        exit "$failed"
     - name: Build and verify the ARM64 image
       shell: bash
       env:
@@ -43,11 +56,28 @@ runs:
           exit 1
         fi
         node scripts/smoke-site.mjs "http://$address"
+    # These two take minutes, and only the files left out here cannot change what they test. On a pull request and on
+    # main, the first parent is the state that passed before. Without one to compare with, they run.
+    - name: Look for changes that page-load counting can depend on
+      id: counting
+      shell: bash
+      run: |
+        if git diff --quiet HEAD^1 HEAD -- . ':!*.md' ':!*.mdx' ':!static/images' ':!editor' ':!playground' \
+          ':!src/components' ':!src/layouts' ':!src/styles'; then
+          echo 'Nothing that page-load counting depends on changed.'
+        else
+          echo 'changed=true' >> "$GITHUB_OUTPUT"
+        fi
     # a server that counts page loads takes the files for it from this image, so a release needs these checks too
     - name: Verify page-load counting and its updates with the image
+      if: steps.counting.outputs.changed == 'true'
       shell: bash
       env:
         SITE_IMAGE: ${{ inputs.image }}
       run: |
-        npm run test:analytics -- "$SITE_IMAGE"
-        npm run test:analytics-update -- "$SITE_IMAGE"
+        npm run test:analytics -- "$SITE_IMAGE" > "$RUNNER_TEMP/analytics.log" 2>&1 &
+        failed=0
+        npm run test:analytics-update -- "$SITE_IMAGE" || failed=1
+        wait "$!" || failed=1
+        cat "$RUNNER_TEMP/analytics.log"
+        exit "$failed"
