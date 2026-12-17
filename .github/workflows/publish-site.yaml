@@ -9,13 +9,12 @@ permissions:
   contents: read
   packages: write
 
-concurrency:
-  group: publish-personal-site
-  cancel-in-progress: false
-
 jobs:
   publish:
     if: github.ref == 'refs/heads/main'
+    concurrency:
+      group: publish-personal-site
+      cancel-in-progress: false
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 25
     env:
@@ -80,6 +79,10 @@ jobs:
   # not called `publish`, which the editor reads to tell when an article is live
   publish-editor:
     needs: publish
+    # its own group, so the next release of the site does not wait for the editor
+    concurrency:
+      group: publish-personal-editor
+      cancel-in-progress: false
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 20
     env:
