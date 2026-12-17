@@ -35,7 +35,7 @@ runs:
           mkdir -p ~/.local/share/fonts/liberation
           cp /usr/share/fonts/truetype/liberation/*.ttf ~/.local/share/fonts/liberation/
         fi
-        fc-list | grep -q 'Liberation Sans'
+        test -n "$(fc-list 'Liberation Sans')"
       shell: bash
     - run: npm run build
       shell: bash

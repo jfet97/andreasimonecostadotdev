@@ -82,7 +82,7 @@ jobs:
           fi
           # the same image, labeled with this commit, which tells the next release what is published
           printf 'FROM personal-site:pr\n' | docker build --quiet --label "org.opencontainers.image.revision=$GITHUB_SHA" \
-            -t "$IMAGE:sha-$GITHUB_SHA" -
+            -t "$IMAGE:sha-$GITHUB_SHA" - || { echo 'The image did not take the label: checking everything.'; exit 0; }
           echo "Reusing the image that run $run tested."
           echo 'reused=true' >> "$GITHUB_OUTPUT"
       - uses: ./.github/actions/build-site

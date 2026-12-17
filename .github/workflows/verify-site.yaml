@@ -43,4 +43,6 @@ jobs:
           name: ${{ steps.tested.outputs.name }}
           path: ${{ runner.temp }}/site-image.tar
           retention-days: 1
+          # a smaller file is not worth the time for an artifact that lives one day
+          compression-level: 1
           if-no-files-found: error
