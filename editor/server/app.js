@@ -117,7 +117,8 @@ const outcomes = {
 const keptSession = 'You are signed out, but the editor could not delete the saved session from its disk. If GitHub did not revoke its access either, '
   + 'a copy of this browser\'s cookie could work again after a restart. Check the disk, then sign in and sign out again.';
 const keptAccess = 'GitHub access ended, so you are signed out, but the editor could not delete the saved session from its disk. Check the disk, then sign in again.';
-const unconfirmed = 'The editor restarted, and GitHub has not confirmed your session since then. Try again in a moment, or sign in again.';
+const unconfirmed = 'GitHub has not confirmed your session. Try again in a moment, or sign in again.';
+const renewed = 'GitHub access was renewed during this request. Try again.';
 
 /** @param {import('./drafts.js').Draft} draft */
 const summary = (draft) => ({
@@ -200,6 +201,9 @@ export async function createEditor(config) {
     }
 
     const session = await auth.session(jar.get(sessionCookie));
+    const maxAge = session && await auth.extend(session);
+    // an answer that sets or deletes this cookie itself replaces this
+    if (maxAge) res.setHeader('Set-Cookie', cookie(sessionCookie, jar.get(sessionCookie) ?? '', { maxAge, sameSite: 'Strict' }));
     // the cookie of a session that ended; not the sign-in cookie, which another tab may be using
     const ended = session === undefined && jar.has(sessionCookie) ? [forgetSession] : [];
 
@@ -227,7 +231,7 @@ export async function createEditor(config) {
       return send(res, 200, {
         'Content-Type': 'text/html; charset=utf-8',
         'Content-Security-Policy': documentCsp(signInStyleHash),
-        'Set-Cookie': [clear, cookie(sessionCookie, result.session, { maxAge: 8 * 60 * 60, sameSite: 'Strict' })],
+        'Set-Cookie': [clear, cookie(sessionCookie, result.session, { maxAge: result.maxAge, sameSite: 'Strict' })],
       }, html);
     }
 
@@ -367,14 +371,19 @@ export async function createEditor(config) {
 
   /** @param {Request} req @param {Response} res */
   return async function handle(req, res) {
+    const id = cookies(req).get(sessionCookie);
+    const token = auth.token(id);
     try {
       await route(req, res);
     } catch (error) {
       if (res.headersSent) return void res.destroy();
       if (error instanceof GitHubError) {
         if (error.status === 401) {
+          await auth.settled(id);
+          // another request renewed the token meanwhile, and GitHub refused the old one: the session goes on
+          if (auth.token(id) && auth.token(id) !== token) return sendJson(res, 503, { error: renewed });
           // the token expired or was revoked: end the session so the owner signs in again
-          const lasts = await auth.end(cookies(req).get(sessionCookie));
+          const lasts = await auth.end(id);
           return sendJson(res, lasts ? 401 : 500, lasts ? { error: 'GitHub access ended. Sign in again.' } : { error: keptAccess, sessionEnded: true },
             { 'Set-Cookie': forgetSession });
         }

@@ -17,6 +17,10 @@ export async function startGitHub({ clientId, clientSecret, repository, users })
   const codes = new Map();
   /** @type {Map<string, { id: number, login: string }>} */
   const tokens = new Map();
+  /** refresh tokens, each with the access token that it replaces @type {Map<string, { user: { id: number, login: string }, token: string }>} */
+  const refreshes = new Map();
+  /** every token that the stub gave out @type {string[]} */
+  const granted = [];
   /** @type {string[]} */
   const revoked = [];
   /** @type {{ method: string, path: string, body: any }[]} */
@@ -134,6 +138,25 @@ export async function startGitHub({ clientId, clientSecret, repository, users })
         res.writeHead(302, { Location: target.href });
         return res.end();
       }
+      const grantTokens = (/** @type {{ id: number, login: string }} */ user) => {
+        const token = `ghu_${randomBytes(12).toString('hex')}`;
+        tokens.set(token, user);
+        granted.push(token);
+        const answer = { access_token: token, token_type: 'bearer', expires_in: 28800, scope: '' };
+        if (!stub.refreshTokens) return json(200, answer);
+        const refresh = `ghr_${randomBytes(12).toString('hex')}`;
+        refreshes.set(refresh, { user, token });
+        granted.push(refresh);
+        return json(200, { ...answer, refresh_token: refresh, refresh_token_expires_in: 15897600 });
+      };
+      if (url.pathname === '/login/oauth/access_token' && method === 'POST' && data.grant_type === 'refresh_token') {
+        const old = refreshes.get(data.refresh_token);
+        if (!old || data.client_id !== clientId || data.client_secret !== clientSecret) return json(200, { error: 'bad_refresh_token' });
+        // both old tokens stop working
+        refreshes.delete(data.refresh_token);
+        tokens.delete(old.token);
+        return grantTokens(old.user);
+      }
       if (url.pathname === '/login/oauth/access_token' && method === 'POST') {
         const grant = codes.get(data.code);
         codes.delete(data.code);
@@ -141,9 +164,7 @@ export async function startGitHub({ clientId, clientSecret, repository, users })
         if (!grant || !verified || data.client_id !== clientId || data.client_secret !== clientSecret || data.redirect_uri !== grant.redirect) {
           return json(200, { error: 'bad_verification_code' });
         }
-        const token = `ghu_${randomBytes(12).toString('hex')}`;
-        tokens.set(token, grant.user);
-        return json(200, { access_token: token, token_type: 'bearer', expires_in: 28800, scope: '' });
+        return grantTokens(grant.user);
       }
       if (url.pathname === `/applications/${clientId}/token` && method === 'DELETE') {
         if (req.headers.authorization !== `Basic ${Buffer.from(`${clientId}:${clientSecret}`).toString('base64')}`) return json(401, {});
@@ -296,7 +317,9 @@ export async function startGitHub({ clientId, clientSecret, repository, users })
     beforeRequest: undefined,
     /** @type {((method: string, path: string, query: URLSearchParams) => void) | undefined} runs after a repository answer */
     afterRequest: undefined,
-    tokens, revoked, writes, refs, pulls, checks, blobs, commits, trees, existing,
+    /** whether a sign-in also gives a refresh token */
+    refreshTokens: true,
+    tokens, refreshes, granted, revoked, writes, refs, pulls, checks, blobs, commits, trees, existing,
     /** @param {string} branch @param {string} path */
     file(branch, path) {
       const id = trees.get(commits.get(refs.get(branch) ?? '')?.tree ?? '')?.get(path);

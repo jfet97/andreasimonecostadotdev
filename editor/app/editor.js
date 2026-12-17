@@ -29,6 +29,9 @@ const state = { draft: null, view: 0, dirty: false, saving: null, previewStale: 
 /** why the end of the session may not last, when the editor said so: a reload would hide it */
 let endWarning = '';
 
+/** whether the page says that the session ended */
+let signedOut = false;
+
 class ApiError extends Error {
   /** @param {number} status @param {any} data */
   constructor(status, data) {
@@ -80,11 +83,12 @@ function sessionEnded() {
     location.reload();
     return;
   }
+  signedOut = true;
   showError('Your session ended. Your changes are still here, but not saved. Sign in again in a new tab, then come back to save them.', {
     label: 'Sign in in a new tab',
     run: () => {
       window.open('/editor/auth/login', '_blank', 'noopener');
-      showError('After you sign in, come back to this tab and save.', { label: 'Save now', run: () => void save().catch(() => {}) });
+      showError('After you sign in, come back to this tab: your changes save by themselves.', { label: 'Save now', run: () => void save().catch(() => {}) });
     },
   });
 }
@@ -192,6 +196,8 @@ async function save() {
       state.draft = result.draft;
       applyLock(result.draft);
       setSaveState(state.dirty ? 'Unsaved changes' : 'Saved');
+      if (signedOut) clearError();
+      signedOut = false;
       state.previewStale = true;
       schedulePreview(1200);
     } catch (error) {
@@ -268,6 +274,12 @@ form.addEventListener('input', (event) => {
   state.saveTimer = window.setTimeout(saveQuietly, 800);
 });
 form.addEventListener('submit', (event) => event.preventDefault());
+// back in this tab: save what is left, or tell at once that the session ended
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'visible') return;
+  if (state.dirty) void saveQuietly();
+  else api('/api/session').catch((error) => { if (error instanceof ApiError && error.status === 401) sessionEnded(); });
+});
 window.addEventListener('beforeunload', (event) => {
   if (state.dirty || state.saving) event.preventDefault();
 });
