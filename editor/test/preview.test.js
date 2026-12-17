@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
+import { readdir } from 'node:fs/promises';
+import { join } from 'node:path';
 import { after, before, test } from 'node:test';
+import { Previewer } from '../server/preview.js';
 import { article, legacy, owner, startEditor } from './harness.js';
 
 // renders with the site's real Astro build and Mermaid pipeline, so it needs Playwright's Chromium
@@ -112,6 +115,34 @@ test('the preview is the site article page, with diagrams and highlighted code, 
   assert.equal((await client.fetch(font[1])).status, 200);
   assert.equal((await editor.client().fetch(stylesheet[1])).status, 401, 'assets need the session too');
   assert.equal((await editor.client().fetch(`/editor/preview/drafts/${draft.id}`)).status, 401);
+});
+
+test('a preview after a change draws again only the diagrams that changed', { timeout: 180_000 }, async () => {
+  const client = editor.client();
+  await client.signIn(owner.login);
+  let draft = await draftWith(client, { title: 'Diagram reuse', slug: 'diagram-reuse', body });
+  const kept = () => readdir(join(editor.folder, 'tmp', 'preview', 'cache', 'mermaid')).then((names) => names.length);
+  /** @param {string} text */
+  const preview = async (text) => {
+    const saved = await client.json(`/editor/api/drafts/${draft.id}`, {
+      method: 'PUT', body: { revision: draft.revision, fields: article({ title: 'Diagram reuse', slug: 'diagram-reuse', body: text }) },
+    });
+    draft = saved.data.draft;
+    const html = await (await client.fetch(`/editor/preview/drafts/${draft.id}`)).text();
+    assert.equal(html.split('<img class="mermaid-light"').length - 1, 2, 'both diagrams are on the page');
+  };
+  await preview(body);
+  const before = await kept();
+  await preview(`${body}\nA new paragraph.\n`);
+  assert.equal(await kept(), before, 'a change of the text draws no diagram again');
+  await preview(body.replace('Draft --> Pull', 'Idea --> Draft --> Pull'));
+  assert.equal(await kept(), before + 1, 'a changed diagram is drawn again');
+});
+
+test('a preview that nobody waits for any more is not built', async () => {
+  const previewer = new Previewer(join(editor.folder, 'unused'));
+  const left = AbortSignal.abort();
+  await assert.rejects(previewer.render('---\ntitle: Gone\n---\n', left), (error) => error === left.reason);
 });
 
 test('a broken diagram or field shows why the preview failed', { timeout: 180_000 }, async () => {

@@ -18,6 +18,8 @@ services:
     tmpfs:
       - /tmp:rw,nosuid,nodev,noexec,size=256m,mode=1777
       - /app/editor/preview/.astro:rw,nosuid,nodev,noexec,size=128m,uid=1000,gid=1000,mode=0700
+    # Chromium leaves exited processes behind, and the editor itself does not collect them
+    init: true
     # a preview with diagrams runs Astro and Chromium, which together use about 300 threads
     pids_limit: 512
     mem_limit: 1g

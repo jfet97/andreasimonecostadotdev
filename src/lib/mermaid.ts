@@ -1,7 +1,9 @@
 /// <reference types="node" />
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
-import { relative } from 'node:path';
+import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { SatteriProcessorOptions } from '@astrojs/markdown-satteri';
 import type { Mermaid, MermaidConfig } from 'mermaid';
@@ -142,7 +144,24 @@ async function renderInPage({ source, style, plain, fontFamily }: { source: stri
   }
 }
 
+/*
+ * The editor's preview builds the whole article again after each change. With MERMAID_CACHE_DIR set, a diagram whose
+ * source did not change comes from that folder, so Chromium starts only for new diagrams. The folder must not outlive
+ * the code that rendered its files.
+ */
 async function render(source: string): Promise<Record<Theme, Rendered>> {
+  const folder = process.env.MERMAID_CACHE_DIR;
+  if (!folder) return draw(source);
+  const file = join(folder, `${createHash('sha256').update(source).digest('hex')}.json`);
+  const kept = await readFile(file, 'utf8').then((text) => JSON.parse(text) as Record<Theme, Rendered>, () => undefined);
+  if (kept) return kept;
+  const results = await draw(source);
+  // a full disk only costs the next preview its speed
+  await mkdir(folder, { recursive: true }).then(() => writeFile(file, JSON.stringify(results))).catch(() => {});
+  return results;
+}
+
+async function draw(source: string): Promise<Record<Theme, Rendered>> {
   pending += 1;
   clearTimeout(idle);
   const task = queue.then(async () => {

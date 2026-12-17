@@ -360,13 +360,17 @@ export async function createEditor(config) {
   /** @param {Response} res @param {string} id @param {string | null} theme */
   async function sendPreview(res, id, theme) {
     const headers = { 'Content-Type': 'text/html; charset=utf-8', 'Content-Security-Policy': previewCsp(config.siteOrigin), 'X-Frame-Options': 'SAMEORIGIN' };
+    // a newer preview replaces this one in the browser, which then closes the request
+    const left = new AbortController();
+    res.on('close', () => left.abort());
     const draft = await store.require(id);
     const found = problems(draft.fields).filter(({ field }) => field !== 'body');
     let html;
     try {
       if (found.length) throw new PreviewError(found.map(({ message }) => message).join('\n'));
-      html = await previewer.render(draftFile(draft).content);
+      html = await previewer.render(draftFile(draft).content, left.signal);
     } catch (error) {
+      if (left.signal.aborted && error === left.signal.reason) return;
       if (error instanceof HttpError) error = new PreviewError(error.message);
       if (!(error instanceof PreviewError)) throw error;
       const message = `<!doctype html><html lang="en"><meta charset="utf-8"><title>Preview failed</title><h1>The preview could not be built</h1><pre>${escapeHtml(error.message)}</pre></html>`;

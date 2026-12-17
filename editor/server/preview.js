@@ -14,6 +14,7 @@ const script = join(project, 'build.js');
 const timeout = 120_000;
 const maxLog = 32 * 1024;
 const cached = 16;
+const keptDiagrams = 500;
 
 export class PreviewError extends Error {}
 
@@ -114,12 +115,17 @@ export class Previewer {
     await mkdir(this.assets, { recursive: true, mode: 0o700 });
   }
 
-  /** @param {string} content @returns {Promise<string>} */
-  render(content) {
+  /**
+   * @param {string} content
+   * @param {AbortSignal} [signal] a preview that nobody waits for any more is not built
+   * @returns {Promise<string>}
+   */
+  render(content, signal) {
     const key = createHash('sha256').update(content).digest('hex');
     const task = this.#queue.then(async () => {
       const hit = this.#html.get(key);
       if (hit !== undefined) return hit;
+      signal?.throwIfAborted();
       const html = await this.#build(content);
       this.#html.set(key, html);
       if (this.#html.size > cached) this.#html.delete(this.#html.keys().next().value ?? '');
@@ -132,6 +138,9 @@ export class Previewer {
   /** @param {string} content */
   async #build(content) {
     await mkdir(builds, { recursive: true, mode: 0o700 });
+    // the diagrams of past previews stay until the editor restarts, unless they become too many
+    const diagrams = join(this.cache, 'mermaid');
+    if ((await readdir(diagrams).catch(() => [])).length > keptDiagrams) await rm(diagrams, { recursive: true, force: true });
     const work = await mkdtemp(join(builds, 'build-'));
     const input = join(work, 'input');
     const output = join(work, 'output');
