@@ -65,6 +65,8 @@ test('autosave keeps the preview position and contents disclosure for this draft
   await page.locator('#theme').selectOption('dark');
   // past the automatic refresh delay
   await page.clock.fastForward(1500);
+  // a request from the timers is reported after they ran
+  await page.waitForTimeout(300);
   assert.equal(requests, 0);
   await page.getByRole('button', { name: 'Show preview' }).press('Space');
   assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
