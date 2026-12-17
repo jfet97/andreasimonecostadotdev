@@ -4,6 +4,12 @@ import { newDraft, signedIn, stored } from './browser-harness.js';
 
 test('autosave keeps the preview position and contents disclosure for this draft', { timeout: 180_000 }, async () => {
   const { context, page } = await signedIn();
+  // the editor waits before it saves and before it previews: the test skips those waits
+  await page.clock.install();
+  const save = async () => {
+    await page.clock.fastForward(800);
+    await page.locator('#save-state', { hasText: /^Saved$/ }).waitFor();
+  };
   const body = '## First\n\n' + 'Long article paragraph.\n\n'.repeat(100) + '## Last\n';
   const id = await newDraft(page, 'Reading position', body);
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -17,6 +23,8 @@ test('autosave keeps the preview position and contents disclosure for this draft
   await contents.evaluate((summary) => summary.ownerDocument.defaultView?.scrollTo(0, 900));
   assert.deepEqual(await position(), { top: 900, open: false });
   await page.locator('#body').fill(body + '\nMore text.');
+  await save();
+  await page.clock.fastForward(1200);
   await frame.getByText('More text.').waitFor();
   assert.deepEqual(await position(), { top: 900, open: false });
 
@@ -52,11 +60,11 @@ test('autosave keeps the preview position and contents disclosure for this draft
   });
   await page.locator('#body').fill(body + '\nSaved while hidden.');
   assert.deepEqual(await savePosition(), savedAt);
-  await page.locator('#save-state', { hasText: /^Saved$/ }).waitFor();
+  await save();
   assert.match((await stored(page, id)).fields.body, /Saved while hidden/);
   await page.locator('#theme').selectOption('dark');
-  // wait past the automatic refresh delay
-  await page.waitForTimeout(1500);
+  // past the automatic refresh delay
+  await page.clock.fastForward(1500);
   assert.equal(requests, 0);
   await page.getByRole('button', { name: 'Show preview' }).press('Space');
   assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
@@ -77,6 +85,8 @@ test('autosave keeps the preview position and contents disclosure for this draft
   assert.deepEqual(await position(), { top: 900, open: false });
 
   await page.locator('#body').fill('## First\n\nShort.\n\n## Last');
+  await save();
+  await page.clock.fastForward(1200);
   await frame.getByText('Short.').waitFor();
   const bottom = await contents.evaluate((summary) => {
     const root = summary.ownerDocument.documentElement;
