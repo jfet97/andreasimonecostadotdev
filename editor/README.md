@@ -267,6 +267,27 @@ Keep the real values out of the repository.
     Variables) to `https://EDITOR_HOSTNAME`, after the editor runs. The next
     site build uses it. Without it, the header shows only Login.
 
+11. **Keep the editor up to date**: every release of the site whose commit changes
+    the editor also publishes its image, as the tag `editor` of the site's
+    private package. [personal-editor-update.service](../deploy/personal-editor-update.service)
+    and its timer fetch it every five minutes, restart the editor only when the
+    image is new, and then remove the old one. Drafts and sessions stay. Put
+    `compose.editor.yaml` in `/opt/personal-site/editor/compose.yaml` and the
+    variables of step 8 in `/etc/personal-site/editor/runtime.env`, mode 0600.
+    Install both units in `/etc/systemd/system`, add a drop-in with
+    `DOCKER_CONFIG` for the registry login or with more Compose files if the
+    server needs them, and run:
+
+    ```sh
+    systemctl daemon-reload
+    systemctl enable --now personal-editor-update.timer
+    ```
+
+    The service does not update `compose.yaml` itself: copy it again when
+    `compose.editor.yaml` changes. To go back to an older version, stop the timer
+    and start the editor with `EDITOR_IMAGE` set to the package's tag
+    `editor-sha-COMMIT`.
+
 To rotate the client secret, generate a new one on the App page, replace the
 file, restart the editor and delete the old secret on GitHub. This also signs
 every browser out. To do only that, stop the editor, delete `sessions` from the
