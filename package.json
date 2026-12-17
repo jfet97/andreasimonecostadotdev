@@ -12,7 +12,7 @@
     "build": "astro build",
     "preview": "astro preview",
     "build:editor": "node editor/build.js",
-    "test:editor": "npm run build:editor && node --test 'editor/test/*.test.js'",
+    "test:editor": "npm run build:editor && node --test --test-concurrency=8 'editor/test/*.test.js'",
     "test:analytics": "node scripts/analytics/e2e.mjs",
     "test:analytics-update": "node scripts/analytics/update-e2e.mjs"
   },
