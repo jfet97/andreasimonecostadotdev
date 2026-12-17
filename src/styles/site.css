@@ -362,7 +362,8 @@ img { max-width: 100%; height: auto; }
   padding: .9rem;
   background: light-dark(#fff, #20232a);
 }
-.mermaid-diagram img { display: block; max-width: none; margin-inline: auto; }
+/* a wide diagram shrinks to the column; on a phone it stays readable and scrolls */
+.mermaid-diagram img { display: block; max-width: max(100%, 32rem); height: auto; margin-inline: auto; }
 .mermaid-diagram .mermaid-dark,
 :root[data-theme='dark'] .mermaid-diagram .mermaid-light { display: none; }
 :root[data-theme='dark'] .mermaid-diagram .mermaid-dark { display: block; }

@@ -86,9 +86,31 @@ test('when the session ends, the text stays until a new sign-in saves it', async
   const [signIn] = await Promise.all([context.waitForEvent('page'), page.locator('#error-action').click()]);
   await signIn.locator('#new-draft').waitFor();
   await signIn.close();
-  await page.locator('#error-action', { hasText: 'Save now' }).click();
+  // the browser tells the page that its tab shows again
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
   await page.locator('#save-state', { hasText: /^Saved$/ }).waitFor();
+  assert.equal(await page.locator('#error').isVisible(), false);
   assert.equal((await stored(page, id)).fields.body, 'Written after the session ended.');
+
+  // the message stays in view further down the page
+  await page.evaluate(() => fetch('/editor/auth/logout', { method: 'POST' }));
+  await page.locator('#body').fill('Written at the end of a long page.');
+  await page.locator('#error-text', { hasText: 'session ended' }).waitFor();
+  await page.locator('#delete').scrollIntoViewIfNeeded();
+  assert.ok(await page.evaluate(() => scrollY) > 200);
+  assert.equal(await page.locator('#error-action').evaluate((button) => {
+    const { left, top, width, height } = button.getBoundingClientRect();
+    return document.elementFromPoint(left + width / 2, top + height / 2) === button;
+  }), true);
+  await context.close();
+});
+
+test('coming back to a saved draft after the session ended shows the sign-in page', async () => {
+  const { context, page } = await signedIn();
+  await newDraft(page, 'Left open', 'Saved.');
+  await page.evaluate(() => fetch('/editor/auth/logout', { method: 'POST' }));
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await page.getByText('Sign in with GitHub').waitFor();
   await context.close();
 });
 
