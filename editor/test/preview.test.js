@@ -30,6 +30,11 @@ flowchart TB
   before ~~~ after
 \`\`\`
 
+> [!WARNING]
+> Read *this* first.
+
+> [!NOTE] in a sentence
+
 ## Code
 
 \`\`\`ts
@@ -84,6 +89,8 @@ test('the preview is the site article page, with diagrams and highlighted code, 
   const [, , groups] = html.split('<img class="mermaid-light" src="');
   const widths = [...decodeURIComponent(groups.split('"')[0]).matchAll(/class="cluster[^>]*><rect[^>]* width="([\d.]+)"/g)].map(([, width]) => width);
   assert.ok(widths.length === 2 && widths[0] === widths[1], `groups in one column have one width: ${widths}`);
+  assert.match(html, /<div class="callout callout-warning" role="note"><p class="callout-title">Warning<\/p>\s*<p>Read <em>this<\/em> first\.<\/p>\s*<\/div>/);
+  assert.match(html, /<blockquote>\s*<p>\[!NOTE\] in a sentence<\/p>/);
   assert.match(html, /<pre class="astro-code[^"]*"[^>]*data-language="ts">/);
   assert.match(html, /--shiki-dark:/);
   // the OCaml grammar used to leave the entire body in the default color
