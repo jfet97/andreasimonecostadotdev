@@ -93,6 +93,30 @@ function close() {
 // runs inside Chromium: renders one diagram with the bundled Mermaid and returns standalone SVG markup
 async function renderInPage({ source, style, plain, fontFamily }: { source: string; style: MermaidConfig; plain: MermaidConfig; fontFamily: string }) {
   const { mermaid } = window as unknown as { mermaid: Mermaid };
+
+  // Mermaid puts a group's title on its border, and makes each group only as wide as its content
+  function arrangeGroups(svg: SVGSVGElement) {
+    const groups = [...svg.querySelectorAll('.cluster:not(.statediagram-cluster)')].flatMap((group) => {
+      const [rect, label] = [group.querySelector('rect'), group.querySelector('.cluster-label')];
+      return rect && label ? [{ rect, label, box: rect.getBoundingClientRect() }] : [];
+    });
+    const inside = (a: DOMRect, b: DOMRect) => a.left >= b.left && a.right <= b.right && a.top >= b.top && a.bottom <= b.bottom;
+    for (const { label } of groups) label.setAttribute('transform', `translate(0, 10) ${label.getAttribute('transform') ?? ''}`);
+
+    // groups in one column get the width of the widest, if they share its center line and have nothing beside them
+    const outer = groups.filter(({ box }) => !groups.some((other) => other.box !== box && inside(box, other.box)));
+    const loose = [...svg.querySelectorAll('.node')].map((node) => node.getBoundingClientRect()).filter((node) => !outer.some(({ box }) => inside(node, box)));
+    const beside = (a: DOMRect, b: DOMRect) => a !== b && a.top < b.bottom && a.bottom > b.top;
+    if (outer.some(({ box }) => [...loose, ...outer.map((other) => other.box)].some((other) => beside(box, other)))) return;
+    const centers = outer.map(({ box }) => box.left + box.width / 2);
+    if (Math.max(...centers) - Math.min(...centers) > 1) return;
+    const width = Math.max(...outer.map(({ rect }) => rect.width.baseVal.value));
+    for (const { rect } of outer) {
+      rect.setAttribute('x', String(rect.x.baseVal.value - (width - rect.width.baseVal.value) / 2));
+      rect.setAttribute('width', String(width));
+    }
+  }
+
   try {
     const { config } = await mermaid.parse(source);
     mermaid.initialize({ startOnLoad: false, securityLevel: 'strict', fontFamily, ...(config.theme ? plain : style) });
@@ -102,6 +126,8 @@ async function renderInPage({ source, style, plain, fontFamily }: { source: stri
     element.setAttribute('width', String(width));
     element.setAttribute('height', String(height));
     element.style.removeProperty('max-width');
+    document.body.replaceChildren(element);
+    arrangeGroups(element);
     const text = (attribute: string) => element.getAttribute(attribute)?.split(/\s+/)
       .map((id) => element.getElementById(id)?.textContent?.trim()).filter(Boolean).join(' ') || undefined;
     return { svg: new XMLSerializer().serializeToString(element), width, height, title: text('aria-labelledby'), description: text('aria-describedby') };
