@@ -156,8 +156,8 @@ async function render(source: string): Promise<Record<Theme, Rendered>> {
   const kept = await readFile(file, 'utf8').then((text) => JSON.parse(text) as Record<Theme, Rendered>, () => undefined);
   if (kept) return kept;
   const results = await draw(source);
-  await mkdir(folder, { recursive: true });
-  await writeFile(file, JSON.stringify(results));
+  // a full disk only costs the next preview its speed
+  await mkdir(folder, { recursive: true }).then(() => writeFile(file, JSON.stringify(results))).catch(() => {});
   return results;
 }
 
