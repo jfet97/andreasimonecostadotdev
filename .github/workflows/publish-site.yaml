@@ -8,8 +8,9 @@ on:
 permissions:
   contents: read
   packages: write
-  # to find the image that a pull request tested
+  # to find the pull request of a commit, and the image that its check tested
   actions: read
+  pull-requests: read
 
 jobs:
   publish:
@@ -61,10 +62,14 @@ jobs:
             exit 0
           fi
           name=$(.github/tested-image-name.sh)
-          # only from a branch of this repository: a fork could give its artifact this name
-          run=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=$name" --jq '[.artifacts[]
-            | select((.expired | not) and .workflow_run.head_repository_id == .workflow_run.repository_id)
-            | .workflow_run.id][0] // empty') || run=''
+          # only from a check of the merged pull request's last commit: another branch could give its artifact this name
+          head=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" \
+            --jq '[.[] | select(.merged_at != null and .base.ref == "main") | .head.sha][0] // empty') || head=''
+          run=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=$name" --jq "[.artifacts[]
+            | select((.expired | not) and .workflow_run.head_sha == \"$head\"
+              and .workflow_run.head_repository_id == .workflow_run.repository_id)
+            | .workflow_run.id][0] // empty") || run=''
+          if [ -z "$head" ]; then run=''; fi
           if [ -z "$run" ] || [ "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" \
             --jq '[.path, .event, .conclusion] | join(" ")')" != '.github/workflows/verify-site.yaml pull_request success' ]; then
             echo 'No passed check of a pull request has these files: checking everything.'
