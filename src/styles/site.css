@@ -345,7 +345,7 @@ img { max-width: 100%; height: auto; }
 .callout-important { --tone: var(--accent); }
 .callout-warning { --tone: light-dark(#7d4e00, #e8bd6b); }
 .callout-caution { --tone: light-dark(#a3261b, #ff9d8f); }
-.prose .callout > :last-child { margin-bottom: 0; }
+.prose .callout > :last-child, .prose .callout > .code-block:last-child pre { margin-bottom: 0; }
 .prose .callout-title { margin-bottom: .35em; color: var(--tone); font-size: .9em; font-weight: 650; text-align: start; }
 .prose img { vertical-align: middle; border-radius: .25rem; }
 .prose img[src^='/images/graphs/'][src$='.svg'] {

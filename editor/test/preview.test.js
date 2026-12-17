@@ -33,6 +33,9 @@ flowchart TB
 > [!WARNING]
 > Read *this* first.
 
+> [!tip]\\
+> After a hard break.
+
 > [!NOTE] in a sentence
 
 ## Code
@@ -90,6 +93,7 @@ test('the preview is the site article page, with diagrams and highlighted code, 
   const widths = [...decodeURIComponent(groups.split('"')[0]).matchAll(/class="cluster[^>]*><rect[^>]* width="([\d.]+)"/g)].map(([, width]) => width);
   assert.ok(widths.length === 2 && widths[0] === widths[1], `groups in one column have one width: ${widths}`);
   assert.match(html, /<div class="callout callout-warning" role="note"><p class="callout-title">Warning<\/p>\s*<p>Read <em>this<\/em> first\.<\/p>\s*<\/div>/);
+  assert.match(html, /<p class="callout-title">Tip<\/p>\s*<p>\s*After a hard break\.<\/p>/);
   assert.match(html, /<blockquote>\s*<p>\[!NOTE\] in a sentence<\/p>/);
   assert.match(html, /<pre class="astro-code[^"]*"[^>]*data-language="ts">/);
   assert.match(html, /--shiki-dark:/);
