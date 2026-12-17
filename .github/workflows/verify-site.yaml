@@ -26,6 +26,9 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
+          # with main, the first parent of the merge commit
+          fetch-depth: 2
       - uses: ./.github/actions/build-site
         with:
           image: personal-site:pr
+          verified: HEAD^1

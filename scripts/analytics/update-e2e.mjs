@@ -261,9 +261,9 @@ const total = () => Object.values(expected).reduce((sum, count) => sum + count, 
 async function counted(what, stay = false) {
   // a page load just after the hour waits up to a minute for the collector to close the previous hour
   const deadline = Date.now() + 90_000;
-  while (!isDeepStrictEqual(stored(), expected) && Date.now() < deadline) await sleep(1000);
-  // GoatCounter writes every 10 seconds
-  if (stay) await sleep(12_000);
+  while (!isDeepStrictEqual(stored(), expected) && Date.now() < deadline) await sleep(250);
+  // the collector reads and GoatCounter writes every second
+  if (stay) await sleep(4000);
   assert.deepEqual(stored(), expected, what);
   console.log(`ok: ${what}`);
 }
@@ -376,6 +376,9 @@ function prepare() {
   const bundle = Object.fromEntries(bundleNames.map((name) => [name, readFileSync(join(base, name), 'utf8')]));
   // the bundle's copy of the tool is the running one, also when the image is older
   bundle['site-analytics.py'] = readFileSync(script, 'utf8');
+  // GoatCounter writes every second here, not every 10
+  bundle['compose.analytics.yaml'] = add(bundle['compose.analytics.yaml'], /^ {2}goatcounter:\n/m,
+    '    environment:\n      GOATCOUNTER_STORE_EVERY: 1\n');
 
   writeFileSync(join(siteDir, 'compose.yaml'), readFileSync(join(deploy, 'compose.yaml')));
   writeFileSync(join(siteDir, 'host.yaml'), `

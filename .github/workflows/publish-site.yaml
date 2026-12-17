@@ -29,9 +29,25 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
+      # not the parent commit: its release may have failed
+      - name: Find the last published commit
+        id: published
+        shell: bash
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          if docker pull --quiet "$IMAGE:latest"; then
+            commit=$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$IMAGE:latest")
+            if [[ "$commit" =~ ^[0-9a-f]{40}$ ]] && git fetch --quiet --depth=1 origin "$commit"; then
+              echo "commit=$commit" >> "$GITHUB_OUTPUT"
+            fi
+          fi
+          docker logout ghcr.io
       - uses: ./.github/actions/build-site
         with:
           image: ${{ env.IMAGE }}:sha-${{ github.sha }}
+          verified: ${{ steps.published.outputs.commit }}
       - name: Push the tested image to GHCR
         shell: bash
         env:

@@ -32,6 +32,12 @@ services:
 networks:
   ingress: { external: false, name: ${run}-site }
 `);
+// GoatCounter writes every second here, not every 10
+writeFileSync(join(dir, 'analytics.yaml'), `
+services:
+  goatcounter:
+    environment: { GOATCOUNTER_STORE_EVERY: 1 }
+`);
 
 const env = {
   ...process.env,
@@ -46,7 +52,7 @@ const env = {
 };
 const docker = (...args) => execFileSync('docker', args, { env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
 const compose = (project, ...files) => (...args) => docker('compose', '-p', `${run}-${project}`, ...files.flatMap((file) => ['-f', resolve(deploy, file)]), ...args);
-const analytics = compose('analytics', 'compose.analytics.yaml');
+const analytics = compose('analytics', 'compose.analytics.yaml', join(dir, 'analytics.yaml'));
 const site = compose('site', 'compose.yaml', 'compose.analytics-site.yaml', join(dir, 'site.yaml'));
 // the same one-off container that the first installation uses
 const goatcounter = (...args) => analytics('run', '--rm', '--no-deps', '-T', 'goatcounter', ...args);
@@ -86,9 +92,9 @@ async function settle(what) {
   const total = (counts) => Object.values(counts.pages).reduce((sum, count) => sum + count, 0);
   // at the end of an hour the collector waits for another minute before it opens the next file
   const deadline = Date.now() + 90_000;
-  while (total(stored()) < total(expected) && Date.now() < deadline) await sleep(1000);
-  // GoatCounter writes every 10 seconds
-  await sleep(13_000);
+  while (total(stored()) < total(expected) && Date.now() < deadline) await sleep(250);
+  // the collector reads and GoatCounter writes every second
+  await sleep(4000);
   assert.deepEqual(stored(), expected, what);
   console.log(`ok: ${what}`);
 }
