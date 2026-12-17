@@ -144,7 +144,8 @@ test('a late publish result does not move the editor to another draft', async ()
 test('the list shows the site\'s published articles apart from the drafts, and retries when the site fails', async () => {
   const { context, page } = await signedIn();
   await newDraft(page, 'A private draft', 'Not on the site.');
-  await page.locator('#draft-view a.back').click();
+  // the list still shows its old rows until it asks for new ones
+  await Promise.all([page.waitForResponse('**/editor/api/published'), page.locator('#draft-view a.back').click()]);
   const published = page.locator('#published li');
   await published.nth(2).waitFor();
   assert.equal(await published.count(), 3);
