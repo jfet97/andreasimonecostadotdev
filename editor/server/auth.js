@@ -191,6 +191,12 @@ export class Auth {
     return id === undefined ? undefined : this.#sessions.get(id)?.token;
   }
 
+  /** Waits for a renewal that is running: GitHub refuses the old token before its answer arrives. @param {string | undefined} id */
+  async settled(id) {
+    const session = id === undefined ? undefined : this.#sessions.get(id);
+    if (session) await this.#checks.get(session);
+  }
+
   /**
    * Moves the end of a session that is in use, at most once an hour. One that cannot renew its token keeps its end.
    * @param {Session} session @returns {Promise<number | undefined>} the cookie's new age in seconds, when the end moved

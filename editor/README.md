@@ -43,10 +43,12 @@ lasts eight hours, so the editor renews it with the refresh token that GitHub
 gives at sign-in, at the first request in its last ten minutes or later. Each
 refresh token works once and comes with the next one. When GitHub does not
 answer, the old token works until its end, and then the session waits for a
-renewal. Without a refresh token, because the App's tokens do not expire or the
-session is older than this renewal, a session has a fixed end: a minute before
-its token's, and eight hours after the sign-in at most. The question of the
-public site's header whether the owner is signed in does not count as use.
+renewal. If GitHub did renew the token but its answer got lost, the old tokens
+no longer work, and a new sign-in is needed. Without a refresh token, because
+the App's tokens do not expire or the session is older than this renewal, a
+session has a fixed end: a minute before its token's, and eight hours after the
+sign-in at most. The question of the public site's header whether the owner is
+signed in does not count as use.
 
 To keep the owner signed in through a restart or a new container, the editor
 stores the session IDs and their GitHub tokens in one file, `sessions` in
@@ -57,12 +59,12 @@ GitHub origins. If one of them changes, or the file is damaged, everyone must
 sign in again, and the editor deletes the file. Someone who can read both the
 volume and the secret file can read the sessions.
 
-Signing out, its end, or a token that GitHub refuses ends a session at once,
-also in the file on disk. If the new file cannot be written, the editor deletes
-the old one, so a restart signs everyone out. If that fails too, signing out, or
-the request whose token GitHub refused, answers with an error that says so. The
-editor deletes only its own files: a folder in the place of one stays, and the
-log reports the failed save.
+A session ends at once when the owner signs out, its time is over or GitHub
+refuses its token, also in the file on disk. If the new file cannot be written,
+the editor deletes the old one, so a restart signs everyone out. If that fails
+too, signing out, or the request whose token GitHub refused, answers with an
+error that says so. The editor deletes only its own files: a folder in the place
+of one stays, and the log reports the failed save.
 
 After a restart, a saved session opens nothing, not even a draft, until GitHub
 has accepted its token once. When GitHub does not answer, the editor says so and
@@ -275,7 +277,7 @@ The container is read-only, runs as uid 1000 without capabilities, and has no
 Docker socket. Drafts live in the `drafts` folder of the `drafts` volume; back
 up that folder if drafts matter before publication. Leave the `sessions` file
 out of backups and volume snapshots. An old copy brings back a session that was
-signed out, with its access to drafts and to publishing, if GitHub did not
+signed out, with its access to drafts and to publishing, if GitHub does not
 refuse its tokens and the session's thirty days have not ended.
 
 ## Configuration

@@ -542,6 +542,45 @@ test('a request whose token was renewed meanwhile fails without ending the sessi
   assert.equal(await works(client), true);
 });
 
+test('a token that GitHub refuses while its renewal is on the way does not end the session', async (t) => {
+  const start = Date.now();
+  t.mock.timers.enable({ apis: ['Date'], now: start });
+  const client = await signIn();
+  const gates = { old: Promise.withResolvers(), renewed: Promise.withResolvers() };
+  const reached = { old: Promise.withResolvers(), renewed: Promise.withResolvers(), refused: Promise.withResolvers() };
+  intercept(async (url, options) => {
+    if (url.includes('/repos/')) {
+      reached.old.resolve(undefined);
+      await gates.old.promise;
+      const answer = await fetch(url, options);
+      assert.equal(answer.status, 401);
+      reached.refused.resolve(undefined);
+      return answer;
+    }
+    const answer = await fetch(url, options);
+    if (url.endsWith('/access_token')) {
+      // GitHub has replaced the token, and the editor does not know it yet
+      reached.renewed.resolve(undefined);
+      await gates.renewed.promise;
+    }
+    return answer;
+  });
+  const edit = client.json('/editor/api/published/edit', { method: 'POST', body: { source: legacy.en } });
+  await soon(reached.old.promise);
+  t.mock.timers.setTime(start + 8 * hour);
+  const during = works(client);
+  await soon(reached.renewed.promise);
+  gates.old.resolve(undefined);
+  await soon(reached.refused.promise);
+  // time for the editor to handle the refusal
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  gates.renewed.resolve(undefined);
+  assert.equal((await edit).status, 503);
+  assert.equal(await during, true);
+  assert.equal(client.jar.has(cookieName), true);
+  assert.equal(await works(client), true);
+});
+
 test('another secret, App, owner, origin or GitHub ends every session, also after the change is undone', async () => {
   const secret = join(editor.folder, 'client-secret');
   /** @type {[string, () => Promise<void>][]} */

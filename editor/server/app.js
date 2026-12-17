@@ -379,6 +379,7 @@ export async function createEditor(config) {
       if (res.headersSent) return void res.destroy();
       if (error instanceof GitHubError) {
         if (error.status === 401) {
+          await auth.settled(id);
           // another request renewed the token meanwhile, and GitHub refused the old one: the session goes on
           if (auth.token(id) && auth.token(id) !== token) return sendJson(res, 503, { error: renewed });
           // the token expired or was revoked: end the session so the owner signs in again
