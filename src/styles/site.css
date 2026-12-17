@@ -360,7 +360,7 @@ img { max-width: 100%; height: auto; }
   border: 1px solid var(--rule);
   border-radius: .4rem;
   padding: .9rem;
-  background: light-dark(#fff, #20232a);
+  background: var(--code);
 }
 /* a wide diagram shrinks to the column; on a phone it stays readable and scrolls */
 .mermaid-diagram img { display: block; max-width: max(100%, 32rem); height: auto; margin-inline: auto; }

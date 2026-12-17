@@ -10,7 +10,51 @@ import { chromium, type Browser, type Page } from 'playwright';
 type HastPlugin = Exclude<NonNullable<SatteriProcessorOptions['hastPlugins']>[number], Function | readonly unknown[] | null | undefined | false>;
 type Rendered = { svg: string; width: number; height: number; title?: string; description?: string };
 
-const themes = { light: 'default', dark: 'dark' } as const satisfies Record<string, MermaidConfig['theme']>;
+type Colors = { paper: string; surface: string; ink: string; muted: string; rule: string; accent: string; accentPaper: string; series: string[] };
+
+/*
+ * The colors of the site, from site.css: the diagrams are images, which cannot read the page's variables.
+ * The series colors tell slices, branches and tasks apart, and the ink is readable on each of them.
+ */
+const palettes = {
+  light: { paper: '#f8f6f1', surface: '#f0ede6', ink: '#23241f', muted: '#5e5e56', rule: '#c9c3b5', accent: '#513ba2', accentPaper: '#ece5fa', series: ['#cfc2f3', '#f0cfa6', '#b9dcc6', '#f1bfc4', '#b7d5ea', '#e4dc9f'] },
+  dark: { paper: '#17181a', surface: '#222329', ink: '#f3efe7', muted: '#b9b8af', rule: '#4b4b51', accent: '#c9b8ff', accentPaper: '#29223c', series: ['#54458c', '#744f25', '#2f6148', '#7a3a47', '#2d5a7c', '#625a22'] },
+} satisfies Record<string, Colors>;
+type Theme = keyof typeof palettes;
+
+const siteStyle = ({ paper, surface, ink, muted, rule, accent, accentPaper, series }: Colors, darkMode: boolean): MermaidConfig => ({
+  theme: 'base',
+  themeVariables: {
+    darkMode,
+    background: surface,
+    primaryColor: accentPaper, primaryBorderColor: accent, primaryTextColor: ink,
+    secondaryColor: paper, secondaryBorderColor: rule, secondaryTextColor: ink,
+    tertiaryColor: paper, tertiaryBorderColor: rule, tertiaryTextColor: ink,
+    lineColor: muted, textColor: ink, titleColor: muted,
+    clusterBkg: paper, clusterBorder: rule, edgeLabelBackground: surface,
+    noteBkgColor: paper, noteBorderColor: rule, noteTextColor: ink,
+    taskBorderColor: muted, taskTextDarkColor: ink, gridColor: rule, altSectionBkgColor: surface, todayLineColor: accent,
+    activeTaskBkgColor: series[0], activeTaskBorderColor: accent, doneTaskBkgColor: rule, doneTaskBorderColor: muted,
+    critBkgColor: series[3], critBorderColor: muted,
+    pieStrokeColor: surface, pieOuterStrokeColor: rule, pieOpacity: 1,
+    xyChart: { plotColorPalette: [series[0], accent, ...series.slice(1)].join(',') },
+    ...Object.fromEntries(Array.from({ length: 12 }, (_, i) => [
+      [`pie${i + 1}`, series[i % series.length]],
+      ...['cScale', 'git', 'fillType'].map((name) => [`${name}${i}`, series[i % series.length]]),
+      ...['cScaleLabel', 'gitBranchLabel'].map((name) => [`${name}${i}`, ink]),
+    ]).flat()),
+    useGradient: false, dropShadow: 'none', strokeWidth: 1,
+  },
+  themeCSS: `
+    .node :is(rect, circle, ellipse, polygon, path), .cluster rect, rect.actor { filter: none; stroke-width: 1px; }
+    .node rect, .cluster rect { rx: 6px; ry: 6px; }
+    .cluster[data-look] rect, .actor-line { stroke: ${rule}; stroke-width: 1px; }
+    .cluster-label, .cluster-label span { color: ${muted}; }
+  `,
+});
+const styles = { light: siteStyle(palettes.light, false), dark: siteStyle(palettes.dark, true) } satisfies Record<Theme, MermaidConfig>;
+// for a diagram that sets a theme of its own, which must not mix with the site's colors
+const plain = { light: { theme: 'default' }, dark: { theme: 'dark' } } satisfies Record<Theme, MermaidConfig>;
 const labels: Record<string, string> = { en: 'Diagram', it: 'Diagramma' };
 // arial-compatible metrics exist on every platform, so text measured at build time fits when it is shown
 const fontFamily = 'Arial, "Liberation Sans", Helvetica, sans-serif';
@@ -43,10 +87,11 @@ function close() {
 }
 
 // runs inside Chromium: renders one diagram with the bundled Mermaid and returns standalone SVG markup
-async function renderInPage({ source, theme, fontFamily }: { source: string; theme: MermaidConfig['theme']; fontFamily: string }) {
+async function renderInPage({ source, style, plain, fontFamily }: { source: string; style: MermaidConfig; plain: MermaidConfig; fontFamily: string }) {
   const { mermaid } = window as unknown as { mermaid: Mermaid };
   try {
-    mermaid.initialize({ startOnLoad: false, securityLevel: 'strict', theme, fontFamily });
+    const { config } = await mermaid.parse(source);
+    mermaid.initialize({ startOnLoad: false, securityLevel: 'strict', fontFamily, ...(config.theme ? plain : style) });
     const { svg } = await mermaid.render('mermaid', source);
     const element = new DOMParser().parseFromString(svg, 'text/html').querySelector('svg')!;
     const { width, height } = element.viewBox.baseVal;
@@ -63,16 +108,16 @@ async function renderInPage({ source, theme, fontFamily }: { source: string; the
   }
 }
 
-async function render(source: string): Promise<Record<keyof typeof themes, Rendered>> {
+async function render(source: string): Promise<Record<Theme, Rendered>> {
   pending += 1;
   clearTimeout(idle);
   const task = queue.then(async () => {
     session ??= open();
     try {
       const { page } = await session;
-      const results = {} as Record<keyof typeof themes, Rendered>;
-      for (const [name, theme] of Object.entries(themes) as [keyof typeof themes, MermaidConfig['theme']][]) {
-        const result = await page.evaluate(renderInPage, { source, theme, fontFamily });
+      const results = {} as Record<Theme, Rendered>;
+      for (const name of Object.keys(styles) as Theme[]) {
+        const result = await page.evaluate(renderInPage, { source, style: styles[name], plain: plain[name], fontFamily });
         if ('error' in result) throw new SyntaxError(result.error);
         results[name] = result;
       }
