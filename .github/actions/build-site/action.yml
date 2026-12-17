@@ -16,9 +16,12 @@ runs:
         cache: npm
     - run: npm ci
       shell: bash
-    # without --with-deps: GitHub's runner image already has the system libraries
-    - name: Install the browser that renders Mermaid diagrams
-      run: npx playwright install chromium-headless-shell
+    # without --with-deps: GitHub's runner image has the system libraries, but not the font that measures the labels
+    - name: Install the browser and the font that render Mermaid diagrams
+      run: |
+        npx playwright install chromium-headless-shell
+        sudo apt-get update -qq
+        sudo apt-get install -y -qq --no-install-recommends fonts-liberation
       shell: bash
     - run: npm run build
       shell: bash
