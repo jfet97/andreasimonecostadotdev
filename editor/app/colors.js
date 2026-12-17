@@ -132,23 +132,25 @@ export function colorMarkdown(field, copy, box) {
       else copy.insertBefore(element, next);
     }
     lines = painted;
+    follow();
 
     for (const { end: { code } } of painted) {
       if (code?.name && code.language === 'text' && !requested.has(code.name)) void load(code.name);
     }
   }
 
-  field.addEventListener('input', () => {
-    // the browser shows the caret before the box grows: keep it at the same place
-    const hidden = field.scrollTop;
-    paint();
-    field.scrollTop = 0;
-    box.scrollTop += hidden;
-  });
+  const follow = () => { copy.scrollTop = field.scrollTop; };
+  field.addEventListener('scroll', follow);
+  // the browser's search can scroll the copy to what it finds there
+  copy.addEventListener('scroll', follow);
+  field.addEventListener('input', paint);
+  // also when its scroll bar appears, and when its view is shown
+  new ResizeObserver(([{ contentRect }]) => {
+    box.style.setProperty('--text-width', `${contentRect.width}px`);
+    follow();
+  }).observe(field);
 
   paint();
-  const { scrollTop } = field;
   box.classList.add('colored');
-  box.scrollTop = scrollTop;
   return paint;
 }

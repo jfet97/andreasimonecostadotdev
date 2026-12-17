@@ -14,7 +14,9 @@ npm run dev
 
 Add articles in `content/posts/` as Markdown or MDX. Set `draft: true` to preview unpublished articles locally.
 
-A fenced `mermaid` code block renders as a diagram in the site's colors, for the light and the dark theme. A wide one shrinks to the text column. A theme set inside the diagram applies in both modes. Add `accTitle` and `accDescr` to name and describe it for screen readers.
+A fenced `mermaid` code block renders as a diagram in the site's colors, for the light and the dark theme. A wide one shrinks to the text column. Groups in one column share one width. A theme set inside the diagram applies in both modes. Add `accTitle` and `accDescr` to name and describe it for screen readers.
+
+A quote whose first line is `[!NOTE]`, `[!TIP]`, `[!IMPORTANT]`, `[!WARNING]` or `[!CAUTION]` becomes a box, with a title in the article's language.
 
 Run `npm run check` to check the project, `npm test` to test the scripts and `npm run build` to generate the static site.
 

@@ -1,6 +1,7 @@
 import { defineConfig } from 'astro/config';
 import mdx from '@astrojs/mdx';
 import { satteri } from '@astrojs/markdown-satteri';
+import { callouts } from './src/lib/callouts.ts';
 import { mermaid } from './src/lib/mermaid.ts';
 import { ocaml } from './src/lib/ocaml.ts';
 
@@ -11,7 +12,7 @@ export default defineConfig({
   integrations: [mdx()],
   devToolbar: { enabled: false },
   markdown: {
-    processor: satteri({ features: { smartPunctuation: false }, hastPlugins: [mermaid] }),
+    processor: satteri({ features: { smartPunctuation: false }, hastPlugins: [callouts, mermaid] }),
     syntaxHighlight: { type: 'shiki', excludeLangs: ['math', 'mermaid'] },
     shikiConfig: {
       langs: [ocaml],

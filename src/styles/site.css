@@ -290,7 +290,7 @@ img { max-width: 100%; height: auto; }
   color: var(--accent);
   text-decoration: underline;
 }
-.reading-grid:has(.contents details:not([open])) .reading-body > :is(p, ul:not(.tag-list), ol, blockquote) {
+.reading-grid:has(.contents details:not([open])) .reading-body > :is(p, ul:not(.tag-list), ol, blockquote, .callout) {
   text-align: justify;
   hyphens: auto;
 }
@@ -331,6 +331,22 @@ img { max-width: 100%; height: auto; }
 .prose :is(p, ul, ol, blockquote, pre, table) { margin: 0 0 1.2em; }
 .prose li + li { margin-top: .35em; }
 .prose blockquote { border-inline-start: .2rem solid var(--accent); padding-inline-start: 1.15rem; color: var(--muted); }
+/* boxes from src/lib/callouts.ts */
+.callout {
+  --tone: light-dark(#1d5c94, #8ec5f0);
+  margin: 0 0 1.2em;
+  border: 1px solid color-mix(in srgb, var(--tone) 35%, var(--paper));
+  border-inline-start: .2rem solid var(--tone);
+  border-radius: .4rem;
+  padding: .9rem 1.15rem;
+  background: color-mix(in srgb, var(--tone) 7%, var(--paper));
+}
+.callout-tip { --tone: light-dark(#1f6b35, #8fd8a3); }
+.callout-important { --tone: var(--accent); }
+.callout-warning { --tone: light-dark(#7d4e00, #e8bd6b); }
+.callout-caution { --tone: light-dark(#a3261b, #ff9d8f); }
+.prose .callout > :last-child, .prose .callout > .code-block:last-child pre { margin-bottom: 0; }
+.prose .callout-title { margin-bottom: .35em; color: var(--tone); font-size: .9em; font-weight: 650; text-align: start; }
 .prose img { vertical-align: middle; border-radius: .25rem; }
 .prose img[src^='/images/graphs/'][src$='.svg'] {
   display: block;
