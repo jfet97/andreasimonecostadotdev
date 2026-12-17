@@ -4,6 +4,9 @@ inputs:
   image:
     description: Tag for the locally built image.
     required: true
+  verified:
+    description: The last commit that passed every check. Without it, every check runs.
+    default: ''
 runs:
   using: composite
   steps:
@@ -56,13 +59,14 @@ runs:
           exit 1
         fi
         node scripts/smoke-site.mjs "http://$address"
-    # These two take minutes, and only the files left out here cannot change what they test. On a pull request and on
-    # main, the first parent is the state that passed before. Without one to compare with, they run.
+    # the next step takes minutes, and only the files left out here cannot change what it tests
     - name: Look for changes that page-load counting can depend on
       id: counting
       shell: bash
+      env:
+        VERIFIED: ${{ inputs.verified }}
       run: |
-        if git diff --quiet HEAD^1 HEAD -- . ':!*.md' ':!*.mdx' ':!static/images' ':!editor' ':!playground' \
+        if [ -n "$VERIFIED" ] && git diff --quiet "$VERIFIED" HEAD -- . ':!*.md' ':!*.mdx' ':!static/images' ':!editor' ':!playground' \
           ':!src/components' ':!src/layouts' ':!src/styles'; then
           echo 'Nothing that page-load counting depends on changed.'
         else
