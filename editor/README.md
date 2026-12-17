@@ -86,8 +86,8 @@ submission fixes the slug and language, and so the article's file.
 **Colors while writing.** The text area is transparent and lies on a copy of its
 text, which `app/colors.js` colors with Shiki: Markdown, Mermaid, and code in the
 site's themes. Grammars of other code languages come from the server when a
-draft first uses them. The copy must wrap exactly like the text area, so both
-share their font, padding and white space in `editor.css`. Until the colors
+draft first uses them. The copy scrolls with the text area and must wrap exactly
+like it, so both share their font, padding, white space and width. Until the colors
 load, or if they cannot, the text area works as a plain one.
 
 **Preview.** The editor writes the draft as a plain `.md` file and runs

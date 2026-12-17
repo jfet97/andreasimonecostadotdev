@@ -177,14 +177,27 @@ summary { min-height: 2.75rem; padding: .6rem 1rem; font-weight: 600; cursor: po
 .body-box textarea { display: block; min-height: 60vh; resize: vertical; }
 .body-box pre { display: none; }
 /*
- * Once the colors are ready, the box scrolls instead of the text area. The text area is transparent and as tall as its
- * text, and lies on a colored copy that must wrap at the same places: the same font, padding, border and white space.
+ * Once the colors are ready, the text area is transparent and lies on a colored copy of its text, which scrolls with it.
+ * The copy must wrap at the same places: the same font, padding, border, white space and width without the scroll bar.
+ * iOS gives text areas its own rules for breaks at spaces, and enlarges other text in landscape.
  */
-.body-box.colored { display: grid; grid-template-columns: minmax(0, 1fr); height: 60vh; min-height: 60vh; overflow: auto; resize: vertical; border: 1px solid var(--rule); border-radius: .4rem; background: var(--field); }
-.body-box.colored:has([aria-invalid='true']) { border-color: var(--danger); }
-.body-box.colored:has(:focus-visible) { outline: 2px solid var(--accent); outline-offset: 4px; }
-.body-box.colored > * { display: block; grid-area: 1 / 1; min-height: auto; margin: 0; padding: .55rem .7rem; border: 0; white-space: pre-wrap; overflow-wrap: break-word; }
-.body-box.colored textarea { overflow: hidden; resize: none; outline: none; background: none; color: transparent; caret-color: var(--ink); }
+.body-box.colored { position: relative; border-radius: .4rem; background: var(--field); }
+.body-box.colored > * { line-break: auto; -webkit-nbsp-mode: normal; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+.body-box.colored pre {
+  display: block;
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: calc(var(--text-width) + 1.4rem + 2px);
+  margin: 0;
+  /* the space below lets it scroll at least as far as the text area */
+  padding: .55rem .7rem 5rem;
+  border: 1px solid transparent;
+  overflow: hidden;
+  overflow-anchor: none;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+}
+.body-box.colored textarea { position: relative; background: none; color: transparent; caret-color: var(--ink); }
 .body-box.colored textarea::selection { background: color-mix(in srgb, var(--accent) 30%, transparent); color: transparent; }
 @media (forced-colors: active) {
   .body-box.colored pre { visibility: hidden; }

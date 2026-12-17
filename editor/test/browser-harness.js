@@ -19,8 +19,8 @@ after(async () => {
 });
 
 /** Signs in as the owner on a phone-sized screen, where only the Write pane shows and no preview builds. */
-export async function signedIn() {
-  const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
+export async function signedIn(from = browser) {
+  const context = await from.newContext({ viewport: { width: 390, height: 844 } });
   const page = await context.newPage();
   await page.goto(`${editor.origin}/editor/auth/login`);
   await page.locator('#new-draft').waitFor();

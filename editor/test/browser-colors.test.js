@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { chromium } from 'playwright';
 import { editor, newDraft, signedIn } from './browser-harness.js';
 
 const body = `## A title
@@ -24,16 +25,35 @@ const plain = 1;
 const colored = (page, color) => page.locator('#body-colors span').evaluateAll((spans, wanted) => spans
   .filter((span) => getComputedStyle(span).color === wanted).map((span) => span.textContent?.trim()), color);
 
-/** The copy has the text, and takes the height that the text area needs. @param {import('playwright').Page} page @param {string} when */
+/** The copy has the text, its height and its place. @param {import('playwright').Page} page @param {string} when */
 async function aligned(page, when) {
-  const { copy, text, need, height } = await page.evaluate(() => {
+  const at = await page.evaluate(async () => {
+    // browsers tell about a scroll just before they draw the next frame
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     const field = /** @type {HTMLTextAreaElement} */ (document.getElementById('body'));
-    const colors = /** @type {HTMLElement} */ (document.getElementById('body-colors'));
-    return { copy: colors.textContent, text: `${field.value}\n`, need: field.scrollHeight, height: field.clientHeight };
+    const copy = /** @type {HTMLElement} */ (document.getElementById('body-colors'));
+    const lines = /** @type {HTMLElement[]} */ ([...copy.children]);
+    const padding = 2 * parseFloat(getComputedStyle(field).paddingTop);
+    const height = lines[lines.length - 1].getBoundingClientRect().bottom - lines[0].getBoundingClientRect().top + padding;
+    return { copy: copy.textContent, text: `${field.value}\n`, height, need: field.scrollHeight, room: field.clientHeight, top: copy.scrollTop, scrolled: field.scrollTop };
   });
-  assert.equal(copy, text, when);
-  assert.equal(height, need, `${when}: the text area shows all its lines`);
+  assert.equal(at.copy, at.text, when);
+  assert.ok(Math.abs(Math.max(at.height, at.room) - at.need) <= 1, `${when}: the copy is ${at.height} high, the text ${at.need}`);
+  assert.equal(at.top, at.scrolled, `${when}: both are scrolled to the same place`);
 }
+
+/** The largest difference of one color channel. @param {import('playwright').Page} page @param {Buffer[]} pictures */
+const difference = (page, pictures) => page.evaluate(async (encoded) => {
+  const [a, b] = await Promise.all(encoded.map(async (data) => {
+    const image = new Image();
+    image.src = `data:image/png;base64,${data}`;
+    await image.decode();
+    const canvas = /** @type {OffscreenCanvasRenderingContext2D} */ (new OffscreenCanvas(image.width, image.height).getContext('2d'));
+    canvas.drawImage(image, 0, 0);
+    return canvas.getImageData(0, 0, image.width, image.height).data;
+  }));
+  return a.reduce((most, value, index) => Math.max(most, Math.abs(value - b[index])), 0);
+}, pictures.map((picture) => picture.toString('base64')));
 
 test('the Markdown, its code and its diagrams have colors that follow the text', async () => {
   const { context, page } = await signedIn();
@@ -63,12 +83,33 @@ test('the Markdown, its code and its diagrams have colors that follow the text',
   for (let count = 0; count < 40; count++) await page.keyboard.press('Enter');
   await page.keyboard.type('The end');
   await aligned(page, 'at the end');
-  const below = await page.evaluate(() => {
-    const line = /** @type {HTMLElement} */ (document.querySelector('#body-colors > :last-child'));
-    return line.getBoundingClientRect().bottom - /** @type {HTMLElement} */ (document.getElementById('body-box')).getBoundingClientRect().bottom;
-  });
-  // browsers keep the caret in view, not the space under its line
-  assert.ok(below < 8, `the line being written is in view: ${below}`);
+  assert.ok(await page.locator('#body').evaluate((field) => field.scrollTop + field.clientHeight > field.scrollHeight - 30), 'the line being written is in view');
+  await context.close();
+});
+
+test('the copy is drawn exactly where the text area has its text, also with a scroll bar', async (t) => {
+  const bars = await chromium.launch({ ignoreDefaultArgs: ['--hide-scrollbars'] });
+  t.after(() => bars.close());
+  const { context, page } = await signedIn(bars);
+  const paragraph = 'Words of many lengths, a\tb, non\u00a0breaking\u00a0spaces\u00a0here, \u{1f9f5} \u7e4a\u7dad, trailing   \n' + 'long'.repeat(30);
+  await newDraft(page, 'Drawn', Array.from({ length: 30 }, (_, index) => `${index} ${paragraph}`).join('\n\n'));
+  const field = page.locator('#body');
+  await page.locator('#body-colors > div').first().waitFor();
+  for (const top of [0, 333, 1e6]) {
+    await field.evaluate((area, to) => { area.scrollTop = to; }, top);
+    await aligned(page, `scrolled to ${top}`);
+    const copy = await field.screenshot();
+    await field.evaluate((area) => {
+      area.style.color = 'var(--ink)';
+      /** @type {HTMLElement} */ (area.previousElementSibling).style.visibility = 'hidden';
+    });
+    // blending the same color on two layers can round differently
+    assert.ok(await difference(page, [copy, await field.screenshot()]) <= 2, `scrolled to ${top}: the same picture`);
+    await field.evaluate((area) => {
+      area.style.color = '';
+      /** @type {HTMLElement} */ (area.previousElementSibling).style.visibility = '';
+    });
+  }
   await context.close();
 });
 
