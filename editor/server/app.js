@@ -17,7 +17,10 @@ const shell = app('index.html').toString();
 const assets = new Map([
   ['editor.js', { body: app('editor.js'), type: 'text/javascript; charset=utf-8' }],
   ['editor.css', { body: app('editor.css'), type: 'text/css; charset=utf-8' }],
+  ['colors.js', { body: app('dist/colors.js'), type: 'text/javascript; charset=utf-8' }],
 ]);
+// Shiki's grammars, which the page fetches for the code languages of a draft; they import each other by file name
+const grammars = new URL('./', import.meta.resolve('@shikijs/langs'));
 const previewTypes = new Map([
   ['.css', 'text/css; charset=utf-8'], ['.js', 'text/javascript; charset=utf-8'], ['.woff2', 'font/woff2'],
   ['.png', 'image/png'], ['.webp', 'image/webp'], ['.jpg', 'image/jpeg'], ['.svg', 'image/svg+xml'],
@@ -254,6 +257,12 @@ export async function createEditor(config) {
       const file = assets.get(asset[1]);
       if (!file) throw new HttpError(404, 'Not found.');
       return send(res, 200, { 'Content-Type': file.type }, file.body);
+    }
+
+    const grammar = /^\/editor\/assets\/langs\/([\w-]+\.mjs)$/.exec(path);
+    if (grammar && method === 'GET') {
+      const body = await readFile(new URL(grammar[1], grammars)).catch(() => { throw new HttpError(404, 'Not found.'); });
+      return send(res, 200, { 'Content-Type': 'text/javascript; charset=utf-8' }, body);
     }
 
     const built = /^\/editor\/preview\/_astro\/([^/]+)$/.exec(path);

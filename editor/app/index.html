@@ -124,7 +124,10 @@
         </details>
         <div class="field body-field">
           <label for="body">Article text (Markdown)</label>
-          <textarea id="body" name="body" spellcheck="true" autocapitalize="sentences" aria-describedby="body-hint"></textarea>
+          <div id="body-box" class="body-box">
+            <pre id="body-colors" aria-hidden="true"></pre>
+            <textarea id="body" name="body" spellcheck="true" autocapitalize="sentences" aria-describedby="body-hint"></textarea>
+          </div>
           <p id="body-hint" class="hint">Fenced <code>mermaid</code> blocks become diagrams. Other fenced blocks get syntax highlighting.</p>
         </div>
       </form>
