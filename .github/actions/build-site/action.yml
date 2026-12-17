@@ -31,7 +31,8 @@ runs:
       run: |
         declare -A running
         for script in test check test:editor; do
-          npm run "$script" > "$RUNNER_TEMP/$script.log" 2>&1 &
+          # a test or a browser that never ends fails here, and the log tells which one
+          timeout 180 npm run "$script" > "$RUNNER_TEMP/$script.log" 2>&1 &
           running[$script]=$!
         done
         failed=0
