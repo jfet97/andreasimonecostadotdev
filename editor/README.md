@@ -277,7 +277,7 @@ Keep the real values out of the repository.
 11. **Keep the editor up to date**: every release of the site whose commit changes
     the editor also publishes its image, as the tag `editor` of the site's
     private package. [personal-editor-update.service](../deploy/personal-editor-update.service)
-    and its timer fetch it every five minutes, restart the editor only when the
+    and its timer fetch it every minute, restart the editor only when the
     image is new, and then remove the old one. Drafts and sessions stay. Put
     `compose.editor.yaml` in `/opt/personal-site/editor/compose.yaml` and the
     variables of step 8 in `/etc/personal-site/editor/runtime.env`, mode 0600.
