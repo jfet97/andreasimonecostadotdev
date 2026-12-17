@@ -1,0 +1,15 @@
+[Unit]
+Description=Fetch and apply the published editor image
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/personal-site/editor
+Environment=EDITOR_IMAGE=ghcr.io/jfet97/andreasimonecostadotdev-release:editor
+ExecStart=/usr/bin/docker compose --project-name personal-editor --env-file /etc/personal-site/editor/runtime.env -f compose.yaml pull editor
+ExecStart=/usr/bin/docker compose --project-name personal-editor --env-file /etc/personal-site/editor/runtime.env -f compose.yaml up -d --no-build --wait --wait-timeout 75 editor
+# the image it replaced: only the editor's own, and only without a tag
+ExecStart=/usr/bin/docker image prune --force --filter label=org.opencontainers.image.title=personal-editor
+TimeoutStartSec=20min

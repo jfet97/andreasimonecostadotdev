@@ -250,7 +250,7 @@ Keep the real values out of the repository.
    ```sh
    SITE_HOST=SITE_HOST EDITOR_HOSTNAME=EDITOR_HOSTNAME EDITOR_OWNER_ID=OWNER_ID \
    EDITOR_GITHUB_CLIENT_ID=CLIENT_ID EDITOR_GITHUB_CLIENT_SECRET_PATH=/PATH/TO/editor-client-secret \
-   docker compose -f deploy/compose.editor.yaml up -d
+   docker compose --project-name personal-editor -f deploy/compose.editor.yaml up -d
    ```
 
    Set `EDITOR_IMAGE` if the image comes from a registry. The proxy sends every
@@ -266,6 +266,30 @@ Keep the real values out of the repository.
     variable `PUBLIC_EDITOR_ORIGIN` (Settings, Secrets and variables, Actions,
     Variables) to `https://EDITOR_HOSTNAME`, after the editor runs. The next
     site build uses it. Without it, the header shows only Login.
+
+11. **Keep the editor up to date**: every release of the site whose commit changes
+    the editor also publishes its image, as the tag `editor` of the site's
+    private package. [personal-editor-update.service](../deploy/personal-editor-update.service)
+    and its timer fetch it every five minutes, restart the editor only when the
+    image is new, and then remove the old one. Drafts and sessions stay. Put
+    `compose.editor.yaml` in `/opt/personal-site/editor/compose.yaml` and the
+    variables of step 8 in `/etc/personal-site/editor/runtime.env`, mode 0600.
+    Install both units in `/etc/systemd/system`. If the registry login is not
+    root's own, add a drop-in with `Environment=DOCKER_CONFIG=`. If the server
+    needs more Compose files, the drop-in must clear `ExecStart=` and repeat all
+    three commands with them. The project name must be the one of step 8, as it
+    also names the drafts volume. Then run:
+
+    ```sh
+    systemctl daemon-reload
+    systemctl enable --now personal-editor-update.timer
+    ```
+
+    The service does not update `compose.yaml` itself: copy it again when
+    `compose.editor.yaml` changes. If a new image does not become healthy, the
+    service fails and keeps the old image on the disk. To go back to an older
+    version, run `systemctl disable --now personal-editor-update.timer` and start
+    the editor with `EDITOR_IMAGE` set to the package's tag `editor-sha-COMMIT`.
 
 To rotate the client secret, generate a new one on the App page, replace the
 file, restart the editor and delete the old secret on GitHub. This also signs

@@ -1,0 +1,9 @@
+[Unit]
+Description=Check for a new editor image
+
+[Timer]
+OnBootSec=4min
+OnUnitInactiveSec=5min
+
+[Install]
+WantedBy=timers.target

@@ -9,13 +9,12 @@ permissions:
   contents: read
   packages: write
 
-concurrency:
-  group: publish-personal-site
-  cancel-in-progress: false
-
 jobs:
   publish:
     if: github.ref == 'refs/heads/main'
+    concurrency:
+      group: publish-personal-site
+      cancel-in-progress: false
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 25
     env:
@@ -76,3 +75,77 @@ jobs:
           fi
           docker tag "$IMAGE:sha-$GITHUB_SHA" "$IMAGE:latest"
           docker push "$IMAGE:latest"
+
+  # not called `publish`, which the editor reads to tell when an article is live
+  publish-editor:
+    needs: publish
+    # its own group, so the next release of the site does not wait for the editor
+    concurrency:
+      group: publish-personal-editor
+      cancel-in-progress: false
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    env:
+      IMAGE: ghcr.io/jfet97/andreasimonecostadotdev-release
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Log in to GHCR
+        shell: bash
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+      # an update restarts the editor, so a release that does not change it, such as a new article, publishes nothing
+      - name: Look for changes since the published editor
+        id: editor
+        shell: bash
+        run: |
+          commit=$(docker buildx imagetools inspect "$IMAGE:editor" --format '{{json .Image}}' \
+            | jq -r '[.. | objects | .Labels? // empty | .["org.opencontainers.image.revision"] // empty][0]') || commit=''
+          if [[ "$commit" =~ ^[0-9a-f]{40}$ ]] && git fetch --quiet --depth=1 origin "$commit" \
+            && git diff --quiet "$commit" HEAD -- Dockerfile .dockerignore package.json package-lock.json astro.config.mjs \
+              src static/images/avatar.jpg editor deploy/compose.editor.yaml ':!editor/test' ':!editor/README.md'; then
+            echo "The editor is the same as in $commit."
+          else
+            echo 'changed=true' >> "$GITHUB_OUTPUT"
+          fi
+      # the published image is the cache, so the server downloads the packages and the browser only when they change
+      - name: Build the image
+        if: steps.editor.outputs.changed == 'true'
+        shell: bash
+        run: |
+          docker build --platform linux/arm64 --target editor --provenance=false \
+            --build-arg BUILDKIT_INLINE_CACHE=1 --cache-from "$IMAGE:editor" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" --label org.opencontainers.image.title=personal-editor \
+            -t "$IMAGE:editor-sha-$GITHUB_SHA" .
+      - name: Start it as on the server, and preview a diagram
+        if: steps.editor.outputs.changed == 'true'
+        shell: bash
+        env:
+          COMPOSE_FILE: deploy/compose.editor.yaml
+          SITE_HOST: site.example
+          EDITOR_HOSTNAME: editor.example
+          EDITOR_OWNER_ID: 1
+          EDITOR_GITHUB_CLIENT_ID: smoke
+          EDITOR_GITHUB_CLIENT_SECRET_PATH: ${{ runner.temp }}/client-secret
+        run: |
+          export EDITOR_IMAGE="$IMAGE:editor-sha-$GITHUB_SHA"
+          echo smoke > "$EDITOR_GITHUB_CLIENT_SECRET_PATH"
+          docker network create traefik-net
+          docker compose up -d --no-build --wait --wait-timeout 75 || { docker compose logs; exit 1; }
+          docker compose exec -T editor node --input-type=module < scripts/smoke-editor.mjs
+          docker compose down -v
+      - name: Push it to GHCR
+        if: steps.editor.outputs.changed == 'true'
+        shell: bash
+        run: |
+          docker push "$IMAGE:editor-sha-$GITHUB_SHA"
+          main_tip=$(git ls-remote --exit-code origin refs/heads/main | cut -f1)
+          test -n "$main_tip"
+          if [ "$main_tip" != "$GITHUB_SHA" ]; then
+            printf '%s\n' 'This commit is no longer the main tip. Leaving the published editor unchanged.'
+            exit 0
+          fi
+          docker tag "$IMAGE:editor-sha-$GITHUB_SHA" "$IMAGE:editor"
+          docker push "$IMAGE:editor"
