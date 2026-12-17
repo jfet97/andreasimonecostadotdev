@@ -96,6 +96,8 @@ async function renderInPage({ source, style, plain, fontFamily }: { source: stri
 
   // Mermaid puts a group's title on its border, and makes each group only as wide as its content
   function arrangeGroups(svg: SVGSVGElement) {
+    // the columns of a board are equal already, and have no room between the title and the first card
+    if (svg.getAttribute('aria-roledescription') === 'kanban') return;
     const groups = [...svg.querySelectorAll('.cluster:not(.statediagram-cluster)')].flatMap((group) => {
       const [rect, label] = [group.querySelector('rect'), group.querySelector('.cluster-label')];
       return rect && label ? [{ rect, label, box: rect.getBoundingClientRect() }] : [];

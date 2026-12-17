@@ -141,6 +141,8 @@ export function colorMarkdown(field, copy, box) {
 
   const follow = () => { copy.scrollTop = field.scrollTop; };
   field.addEventListener('scroll', follow);
+  // the browser's search can scroll the copy to what it finds there
+  copy.addEventListener('scroll', follow);
   field.addEventListener('input', paint);
   // also when its scroll bar appears, and when its view is shown
   new ResizeObserver(([{ contentRect }]) => {

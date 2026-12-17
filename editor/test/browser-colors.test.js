@@ -122,6 +122,9 @@ test('another draft opens with its own text in color', async () => {
   await page.locator('#drafts a', { hasText: 'Other' }).click();
   await page.locator('#body-colors', { hasText: 'Other line.' }).waitFor();
   await aligned(page, 'the other draft');
+  // as the browser's search does
+  await page.locator('#body-colors').evaluate((copy) => { copy.scrollTop += 500; });
+  await aligned(page, 'after the copy scrolled by itself');
   await context.close();
 });
 
