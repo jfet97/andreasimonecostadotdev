@@ -3,7 +3,7 @@ Description=Check for a new personal site image
 
 [Timer]
 OnBootSec=2min
-OnUnitInactiveSec=5min
+OnUnitInactiveSec=1min
 
 [Install]
 WantedBy=timers.target

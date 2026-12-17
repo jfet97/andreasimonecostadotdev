@@ -32,3 +32,15 @@ jobs:
         with:
           image: personal-site:pr
           verified: HEAD^1
+      - name: Keep the tested image for the release of the same files
+        id: tested
+        shell: bash
+        run: |
+          echo "name=$(.github/tested-image-name.sh)" >> "$GITHUB_OUTPUT"
+          docker save personal-site:pr -o "$RUNNER_TEMP/site-image.tar"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.tested.outputs.name }}
+          path: ${{ runner.temp }}/site-image.tar
+          retention-days: 1
+          if-no-files-found: error

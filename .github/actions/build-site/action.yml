@@ -17,11 +17,25 @@ runs:
     - run: npm ci
       shell: bash
     # without --with-deps: GitHub's runner image has the system libraries, but not the font that measures the labels
+    - name: Restore the font that measures diagram labels
+      id: fonts
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.local/share/fonts/liberation
+        key: fonts-liberation-${{ runner.os }}-${{ runner.arch }}-ubuntu-24.04
+    # installing the font package takes most of this step, so a cache keeps its files for the next runs
     - name: Install the browser and the font that render Mermaid diagrams
+      env:
+        FONTS_CACHED: ${{ steps.fonts.outputs.cache-hit }}
       run: |
         npx playwright install chromium-headless-shell
-        sudo apt-get update -qq
-        sudo apt-get install -y -qq --no-install-recommends fonts-liberation
+        if [ "$FONTS_CACHED" != true ]; then
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends fonts-liberation
+          mkdir -p ~/.local/share/fonts/liberation
+          cp /usr/share/fonts/truetype/liberation/*.ttf ~/.local/share/fonts/liberation/
+        fi
+        fc-list | grep -q 'Liberation Sans'
       shell: bash
     - run: npm run build
       shell: bash
@@ -76,16 +90,23 @@ runs:
         else
           echo 'changed=true' >> "$GITHUB_OUTPUT"
         fi
+        # the update test takes minutes, and depends only on the server's tool and the files it installs
+        if [ -n "$VERIFIED" ] && git diff --quiet "$VERIFIED" HEAD -- deploy scripts/analytics Dockerfile .dockerignore .github; then
+          echo 'Nothing that the update of a counting server depends on changed.'
+        else
+          echo 'updates=true' >> "$GITHUB_OUTPUT"
+        fi
     # a server that counts page loads takes the files for it from this image, so a release needs these checks too
     - name: Verify page-load counting and its updates with the image
       if: steps.counting.outputs.changed == 'true'
       shell: bash
       env:
         SITE_IMAGE: ${{ inputs.image }}
+        UPDATES: ${{ steps.counting.outputs.updates }}
       run: |
         npm run test:analytics -- "$SITE_IMAGE" > "$RUNNER_TEMP/analytics.log" 2>&1 &
         failed=0
-        npm run test:analytics-update -- "$SITE_IMAGE" || failed=1
+        if [ "$UPDATES" = true ]; then npm run test:analytics-update -- "$SITE_IMAGE" || failed=1; fi
         wait "$!" || failed=1
         cat "$RUNNER_TEMP/analytics.log"
         exit "$failed"

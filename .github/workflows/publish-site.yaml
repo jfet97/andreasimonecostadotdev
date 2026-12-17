@@ -8,6 +8,8 @@ on:
 permissions:
   contents: read
   packages: write
+  # to find the image that a pull request tested
+  actions: read
 
 jobs:
   publish:
@@ -28,6 +30,8 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
+          # with the parent, which names the image that a pull request tested
+          fetch-depth: 2
       # not the parent commit: its release may have failed
       - name: Find the last published commit
         id: published
@@ -36,14 +40,48 @@ jobs:
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          if docker pull --quiet "$IMAGE:latest"; then
-            commit=$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$IMAGE:latest")
-            if [[ "$commit" =~ ^[0-9a-f]{40}$ ]] && git fetch --quiet --depth=1 origin "$commit"; then
-              echo "commit=$commit" >> "$GITHUB_OUTPUT"
-            fi
+          # the label only, without pulling the image
+          commit=$(docker buildx imagetools inspect "$IMAGE:latest" --format '{{json .Image}}' \
+            | jq -r '[.. | objects | .Labels? // empty | .["org.opencontainers.image.revision"] // empty][0]') || commit=''
+          if [[ "$commit" =~ ^[0-9a-f]{40}$ ]] && git fetch --quiet --depth=1 origin "$commit"; then
+            echo "commit=$commit" >> "$GITHUB_OUTPUT"
           fi
           docker logout ghcr.io
+      # The check of a pull request tested the same files on the same parent, if the merge did not change them. The
+      # parent's release must have passed too, so that the same tests ran. Otherwise, everything runs again here.
+      - name: Take the image that the pull request tested
+        id: tested
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PUBLISHED: ${{ steps.published.outputs.commit }}
+        run: |
+          if [ "$PUBLISHED" != "$(git rev-parse HEAD^1)" ]; then
+            echo 'The parent commit is not the published one: checking everything.'
+            exit 0
+          fi
+          name=$(.github/tested-image-name.sh)
+          # only from a branch of this repository: a fork could give its artifact this name
+          run=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=$name" --jq '[.artifacts[]
+            | select((.expired | not) and .workflow_run.head_repository_id == .workflow_run.repository_id)
+            | .workflow_run.id][0] // empty') || run=''
+          if [ -z "$run" ] || [ "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" \
+            --jq '[.path, .event, .conclusion] | join(" ")')" != '.github/workflows/verify-site.yaml pull_request success' ]; then
+            echo 'No passed check of a pull request has these files: checking everything.'
+            exit 0
+          fi
+          if ! gh run download "$run" --repo "$GITHUB_REPOSITORY" --name "$name" --dir "$RUNNER_TEMP/tested" \
+            || ! docker load --quiet --input "$RUNNER_TEMP/tested/site-image.tar"; then
+            echo "The image of run $run did not load: checking everything."
+            exit 0
+          fi
+          # the same image, labeled with this commit, which tells the next release what is published
+          printf 'FROM personal-site:pr\n' | docker build --quiet --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            -t "$IMAGE:sha-$GITHUB_SHA" -
+          echo "Reusing the image that run $run tested."
+          echo 'reused=true' >> "$GITHUB_OUTPUT"
       - uses: ./.github/actions/build-site
+        if: steps.tested.outputs.reused != 'true'
         with:
           image: ${{ env.IMAGE }}:sha-${{ github.sha }}
           verified: ${{ steps.published.outputs.commit }}
