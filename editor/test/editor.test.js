@@ -39,7 +39,7 @@ describe('access', () => {
 
     const id = '0123456789abcdef';
     for (const [method, path] of [
-      ['GET', '/editor/assets/editor.js'], ['GET', '/editor/assets/editor.css'], ['GET', '/editor/api/session'],
+      ['GET', '/editor/assets/editor.js'], ['GET', '/editor/assets/editor.css'], ['GET', '/editor/assets/colors.js'], ['GET', '/editor/assets/langs/ts.mjs'], ['GET', '/editor/api/session'],
       ['GET', '/editor/api/drafts'], ['POST', '/editor/api/drafts'], ['GET', `/editor/api/drafts/${id}`],
       ['PUT', `/editor/api/drafts/${id}`], ['DELETE', `/editor/api/drafts/${id}`], ['GET', `/editor/api/drafts/${id}/status`],
       ['POST', `/editor/api/drafts/${id}/publish`], ['GET', `/editor/preview/drafts/${id}`], ['GET', '/editor/preview/_astro/site.css'],

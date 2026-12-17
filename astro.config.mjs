@@ -1,18 +1,8 @@
 import { defineConfig } from 'astro/config';
 import mdx from '@astrojs/mdx';
 import { satteri } from '@astrojs/markdown-satteri';
-import ocamlLanguages from '@shikijs/langs/ocaml';
 import { mermaid } from './src/lib/mermaid.ts';
-
-/*
- * Shiki 4.6.1 treats attributes as comments. Enter the binding before
- * [@...] can consume the position after let, then let the binding's own
- * attribute rule match before its end pattern stops at the opening bracket.
- */
-const [ocaml] = structuredClone(ocamlLanguages);
-const { declTerm, bindTerm } = ocaml.repository;
-declTerm.patterns = [{ include: '#bindTerm' }, { include: '#comment' }, { include: '#pragma' }];
-bindTerm.patterns[0].patterns[0].applyEndPatternLast = true;
+import { ocaml } from './src/lib/ocaml.ts';
 
 export default defineConfig({
   site: 'https://andreasimonecosta.dev',

@@ -32,6 +32,7 @@ COPY astro.config.mjs ./
 COPY src/ src/
 COPY static/images/avatar.jpg static/images/
 COPY editor/ editor/
+RUN node editor/build.js
 USER node
 EXPOSE 8080
 CMD ["node", "editor/server/main.js"]

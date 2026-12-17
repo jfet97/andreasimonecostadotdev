@@ -20,7 +20,7 @@ site origin ─────────> └──> static site container (uncha
 | Path | Content |
 | --- | --- |
 | `server/` | HTTP server: sign-in, sessions, drafts, preview, publishing. |
-| `app/` | The editor page, its script and style. No build step. |
+| `app/` | The editor page, its script and style. Only `colors.js` has a build step: `npm run build:editor`, which the image and the tests run. |
 | `preview/` | Astro project that renders one draft with `src/components/Article.astro`. |
 | `test/` | Regression tests with a fake GitHub. Run `npm run build`, then `npm run test:editor`: the header test serves the built site. |
 
@@ -82,6 +82,13 @@ stays in the page: the editor asks before it leaves the draft or signs out, and
 after a new sign-in in another tab, coming back to the page saves it. A draft
 stays after publication, so later edits update the same article. Its first
 submission fixes the slug and language, and so the article's file.
+
+**Colors while writing.** The text area is transparent and lies on a copy of its
+text, which `app/colors.js` colors with Shiki: Markdown, Mermaid, and code in the
+site's themes. Grammars of other code languages come from the server when a
+draft first uses them. The copy must wrap exactly like the text area, so both
+share their font, padding and white space in `editor.css`. Until the colors
+load, or if they cannot, the text area works as a plain one.
 
 **Preview.** The editor writes the draft as a plain `.md` file and runs
 `preview/build.js` in a child process. The child gets the file and a minimal

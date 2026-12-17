@@ -11,7 +11,8 @@
     "test": "node --test \"scripts/**/*.test.mjs\"",
     "build": "astro build",
     "preview": "astro preview",
-    "test:editor": "node --test 'editor/test/*.test.js'",
+    "build:editor": "node editor/build.js",
+    "test:editor": "npm run build:editor && node --test 'editor/test/*.test.js'",
     "test:analytics": "node scripts/analytics/e2e.mjs",
     "test:analytics-update": "node scripts/analytics/update-e2e.mjs"
   },
@@ -24,7 +25,9 @@
     "@shikijs/langs": "4.6.1",
     "astro": "^7.5.1",
     "mermaid": "^12.4.1",
-    "playwright": "^1.66.0"
+    "playwright": "^1.66.0",
+    "rolldown": "^1.4.0",
+    "shiki": "4.6.1"
   },
   "devDependencies": {
     "@astrojs/check": "^0.9.12",

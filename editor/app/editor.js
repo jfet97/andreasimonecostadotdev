@@ -26,6 +26,12 @@ const lines = /** @type {const} */ (['title', 'description', 'slug', 'date', 'tr
  */
 const state = { draft: null, view: 0, dirty: false, saving: null, previewStale: true };
 
+/** colors the article's text again after a script changed it; the text stays plain until the colors have loaded */
+let paintBody = () => {};
+import(/** @type {any} */ ('./colors.js')).then(({ colorMarkdown }) => {
+  paintBody = colorMarkdown(element('body'), element('body-colors'), element('body-box'));
+}).catch(() => {});
+
 /** why the end of the session may not last, when the editor said so: a reload would hide it */
 let endWarning = '';
 
@@ -153,6 +159,7 @@ function fillForm(draft) {
     /** @type {HTMLInputElement} */ (radio).checked = /** @type {HTMLInputElement} */ (radio).value === fields.lang;
   }
   /** @type {HTMLTextAreaElement} */ (element('body')).value = fields.body;
+  paintBody();
   applyLock(draft);
   /** @type {HTMLDetailsElement} */ (element('details')).open = !fields.title || !fields.slug;
   markProblems([]);
