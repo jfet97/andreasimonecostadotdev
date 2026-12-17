@@ -55,7 +55,7 @@ const siteStyle = ({ paper, surface, ink, muted, rule, accent, accentPaper, seri
     .cluster[data-look] rect, .actor-line { stroke: ${rule}; stroke-width: 1px; }
     .cluster-label, .cluster-label span { color: ${muted}; }
     /* Mermaid measures a label with this style, so the layout leaves room around its text */
-    .labelBkg { padding: 2px 6px; background-color: ${surface}; }
+    .labelBkg { box-sizing: border-box; padding: 2px 6px; background-color: ${surface}; }
   `,
 });
 const styles = { light: siteStyle(palettes.light, palettes.dark, false), dark: siteStyle(palettes.dark, palettes.light, true) } satisfies Record<Theme, MermaidConfig>;
