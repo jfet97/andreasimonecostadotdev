@@ -233,7 +233,8 @@ function listPage(page, title) {
     async after(action) {
       const answer = page.waitForResponse('**/editor/api/published');
       await action();
-      await (await answer).finished();
+      // not finished() too: it never ends for an answer that a reload cancels
+      await answer;
       await page.locator('#published-state', { hasText: /on the site|could not be loaded/ }).waitFor();
     },
     back: () => page.locator('#draft-view a.back').click(),
