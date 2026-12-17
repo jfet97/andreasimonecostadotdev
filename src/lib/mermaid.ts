@@ -14,15 +14,16 @@ type Colors = { paper: string; surface: string; ink: string; muted: string; rule
 
 /*
  * The colors of the site, from site.css: the diagrams are images, which cannot read the page's variables.
- * The series colors tell slices, branches and tasks apart, and the ink is readable on each of them.
+ * The series colors tell slices, branches and tasks apart, and the ink is readable on each of them. Lines are too
+ * thin for these quiet colors, so they take the series of the other theme, which stands out.
  */
 const palettes = {
-  light: { paper: '#f8f6f1', surface: '#f0ede6', ink: '#23241f', muted: '#5e5e56', rule: '#c9c3b5', accent: '#513ba2', accentPaper: '#ece5fa', series: ['#cfc2f3', '#f0cfa6', '#b9dcc6', '#f1bfc4', '#b7d5ea', '#e4dc9f'] },
-  dark: { paper: '#17181a', surface: '#222329', ink: '#f3efe7', muted: '#b9b8af', rule: '#4b4b51', accent: '#c9b8ff', accentPaper: '#29223c', series: ['#54458c', '#744f25', '#2f6148', '#7a3a47', '#2d5a7c', '#625a22'] },
+  light: { paper: '#f8f6f1', surface: '#f0ede6', ink: '#23241f', muted: '#5e5e56', rule: '#d5d0c4', accent: '#513ba2', accentPaper: '#ece5fa', series: ['#cfc2f3', '#f0cfa6', '#b9dcc6', '#f1bfc4', '#b7d5ea', '#e4dc9f'] },
+  dark: { paper: '#17181a', surface: '#222329', ink: '#f3efe7', muted: '#b9b8af', rule: '#414145', accent: '#c9b8ff', accentPaper: '#29223c', series: ['#54458c', '#744f25', '#2f6148', '#7a3a47', '#2d5a7c', '#625a22'] },
 } satisfies Record<string, Colors>;
 type Theme = keyof typeof palettes;
 
-const siteStyle = ({ paper, surface, ink, muted, rule, accent, accentPaper, series }: Colors, darkMode: boolean): MermaidConfig => ({
+const siteStyle = ({ paper, surface, ink, muted, rule, accent, accentPaper, series }: Colors, { series: lines }: Colors, darkMode: boolean): MermaidConfig => ({
   theme: 'base',
   themeVariables: {
     darkMode,
@@ -37,9 +38,12 @@ const siteStyle = ({ paper, surface, ink, muted, rule, accent, accentPaper, seri
     activeTaskBkgColor: series[0], activeTaskBorderColor: accent, doneTaskBkgColor: rule, doneTaskBorderColor: muted,
     critBkgColor: series[3], critBorderColor: muted,
     pieStrokeColor: surface, pieOuterStrokeColor: rule, pieOpacity: 1,
-    xyChart: { plotColorPalette: [series[0], accent, ...series.slice(1)].join(',') },
+    xyChart: { plotColorPalette: [series[0], ...lines].join(',') },
+    packet: { startByteColor: muted, endByteColor: muted, labelColor: ink, titleColor: muted, blockStrokeColor: accent, blockFillColor: accentPaper },
+    archEdgeColor: muted, archEdgeArrowColor: muted, archGroupBorderColor: muted,
     ...Object.fromEntries(Array.from({ length: 12 }, (_, i) => [
       [`pie${i + 1}`, series[i % series.length]],
+      [`venn${i + 1}`, lines[i % lines.length]],
       ...['cScale', 'git', 'fillType'].map((name) => [`${name}${i}`, series[i % series.length]]),
       ...['cScaleLabel', 'gitBranchLabel'].map((name) => [`${name}${i}`, ink]),
     ]).flat()),
@@ -52,7 +56,7 @@ const siteStyle = ({ paper, surface, ink, muted, rule, accent, accentPaper, seri
     .cluster-label, .cluster-label span { color: ${muted}; }
   `,
 });
-const styles = { light: siteStyle(palettes.light, false), dark: siteStyle(palettes.dark, true) } satisfies Record<Theme, MermaidConfig>;
+const styles = { light: siteStyle(palettes.light, palettes.dark, false), dark: siteStyle(palettes.dark, palettes.light, true) } satisfies Record<Theme, MermaidConfig>;
 // for a diagram that sets a theme of its own, which must not mix with the site's colors
 const plain = { light: { theme: 'default' }, dark: { theme: 'dark' } } satisfies Record<Theme, MermaidConfig>;
 const labels: Record<string, string> = { en: 'Diagram', it: 'Diagramma' };
