@@ -84,7 +84,7 @@ test('keeps the backup when the drafts folder is empty', async () => {
   await backup();
   // a new volume, before a restore
   await rename(join(drafts, `${first}.json`), join(folder, 'lost.json'));
-  await assert.rejects(backup(), (/** @type {{ stderr: string }} */ error) => error.stderr.includes('The drafts folder is empty, but the backup has drafts'));
+  assert.equal(await backup(), 'The drafts folder is empty: the backup keeps its drafts.');
   assert.deepEqual(Object.keys(await backedUp()), [`${first}.json`]);
   assert.equal(await commits(), 1);
 });

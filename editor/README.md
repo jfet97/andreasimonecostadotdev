@@ -327,8 +327,8 @@ read-only root and no Docker socket, on its own network, apart from the editor
 and the proxy. It connects only to GitHub over SSH, which it accepts only with
 GitHub's published host keys; the network itself does not enforce this. Its only
 credential is a deploy key of the backup repository. The branch holds the drafts
-folder and nothing else: each run makes it match the folder, but never with an
-empty folder, as a new volume has before a restore. Its image is the tag
+folder and nothing else: each run makes it match the folder. An empty folder,
+as on a new volume before a restore, leaves the backup as it is. Its image is the tag
 `editor-backup` of the same package as the editor's. The read-only mount of one
 folder of a volume needs Docker Engine 26 or later.
 
@@ -374,8 +374,8 @@ worked for two hours. `docker ps` shows it, and the update service fails while i
 lasts. To run a backup at once, and clear that state after a fix, restart the
 service: `docker compose ... restart drafts-backup`. To rotate the key, create a
 new one at a new path as in step 2, add it as a deploy key, set
-`EDITOR_BACKUP_KEY_PATH` to it, run `up -d drafts-backup` with both files, check
-the log, and delete the old key on GitHub and on the server.
+`EDITOR_BACKUP_KEY_PATH` to it, run `up -d --force-recreate drafts-backup` with
+both files, check the log, and delete the old key on GitHub and on the server.
 
 **Restore into an empty volume.** With `P` set to the `docker compose` command
 above with both files, stop both services so nothing writes to the volume,

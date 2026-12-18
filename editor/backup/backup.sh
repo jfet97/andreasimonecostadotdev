@@ -31,10 +31,10 @@ if git diff --cached --quiet; then
   echo 'No draft changed.'
   exit 0
 fi
-# a new or lost volume starts empty: keep the backup as it is, until a draft exists again
+# a new volume starts empty, as does one after the last draft was deleted: the backup keeps its drafts
 if [ -z "$(git ls-files)" ]; then
-  echo 'The drafts folder is empty, but the backup has drafts: restore them, or delete them from the backup.' >&2
-  exit 1
+  echo 'The drafts folder is empty: the backup keeps its drafts.'
+  exit 0
 fi
 changes=$(git diff --cached --name-only | wc -l | tr -d ' ')
 git commit --quiet --message "Back up drafts: $changes changed"
