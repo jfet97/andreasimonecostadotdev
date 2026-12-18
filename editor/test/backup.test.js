@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { mkdir, mkdtemp, rename, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
@@ -29,10 +29,16 @@ async function git(...args) {
   return (await run('git', args, { env: { ...process.env, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null' } })).stdout.trim();
 }
 
-/** one run of the backup, with its own Git folder unless a test gives one */
-async function backup(gitDir = join(folder, 'state.git')) {
-  const env = { PATH: process.env.PATH, HOME: folder, BACKUP_REPOSITORY: remote, BACKUP_DRAFTS_DIR: drafts, BACKUP_GIT_DIR: gitDir };
-  return (await run('sh', [script], { env })).stdout.trim();
+/** one run of the backup, which leaves no Git folder behind */
+async function backup() {
+  const temporary = join(folder, 'tmp');
+  await mkdir(temporary, { recursive: true });
+  const env = { PATH: process.env.PATH, HOME: folder, TMPDIR: temporary, BACKUP_REPOSITORY: remote, BACKUP_DRAFTS_DIR: drafts };
+  try {
+    return (await run('sh', [script], { env })).stdout.trim();
+  } finally {
+    assert.deepEqual(await readdir(temporary), []);
+  }
 }
 
 /** the files on the backup's main branch, with their content */
@@ -60,8 +66,6 @@ test('backs up only the drafts, and commits only when one changed', async () => 
   assert.deepEqual(await backedUp(), { [`${first}.json`]: JSON.stringify({ id: first, revision: 1 }) });
 
   assert.equal(await backup(), 'No draft changed.');
-  // a new container starts without the Git folder, and compares with the remote branch
-  assert.equal(await backup(join(folder, 'other.git')), 'No draft changed.');
   assert.equal(await commits(), 1);
 
   await save(first, 2);
@@ -73,6 +77,16 @@ test('backs up only the drafts, and commits only when one changed', async () => 
   assert.equal(await commits(), 3);
   // the history still has the deleted draft
   assert.equal(await git('--git-dir', remote, 'show', `main~1:${first}.json`), JSON.stringify({ id: first, revision: 2 }));
+});
+
+test('keeps the backup when the drafts folder is empty', async () => {
+  await save(first, 1);
+  await backup();
+  // a new volume, before a restore
+  await rename(join(drafts, `${first}.json`), join(folder, 'lost.json'));
+  await assert.rejects(backup(), (/** @type {{ stderr: string }} */ error) => error.stderr.includes('The drafts folder is empty, but the backup has drafts'));
+  assert.deepEqual(Object.keys(await backedUp()), [`${first}.json`]);
+  assert.equal(await commits(), 1);
 });
 
 test('builds on commits that reached the backup from elsewhere', async () => {

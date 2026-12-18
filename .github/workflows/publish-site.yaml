@@ -210,7 +210,8 @@ jobs:
             printf '%s\n' 'This commit is no longer the main tip. Leaving the published editor unchanged.'
             exit 0
           fi
-          docker tag "$IMAGE:editor-sha-$GITHUB_SHA" "$IMAGE:editor"
-          docker push "$IMAGE:editor"
+          # the label of the tag editor tells the next release what is published, so it moves last
           docker tag "$IMAGE:editor-backup-sha-$GITHUB_SHA" "$IMAGE:editor-backup"
           docker push "$IMAGE:editor-backup"
+          docker tag "$IMAGE:editor-sha-$GITHUB_SHA" "$IMAGE:editor"
+          docker push "$IMAGE:editor"

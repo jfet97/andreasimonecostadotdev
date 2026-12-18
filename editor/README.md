@@ -323,15 +323,19 @@ that was deleted or overwritten by mistake can come back.
 
 The service mounts only the `drafts` folder, read-only: it cannot see
 `sessions` or change a draft. It runs as uid 1000 without capabilities, with a
-read-only root and no Docker socket, on its own network, and connects only to
-GitHub over SSH, which it accepts only with GitHub's published host keys. Its
-only credential is a deploy key of the backup repository. The branch holds the
-drafts folder and nothing else: each run makes it match the folder. Its image is
-the tag `editor-backup` of the same package as the editor's.
+read-only root and no Docker socket, on its own network, apart from the editor
+and the proxy. It connects only to GitHub over SSH, which it accepts only with
+GitHub's published host keys; the network itself does not enforce this. Its only
+credential is a deploy key of the backup repository. The branch holds the drafts
+folder and nothing else: each run makes it match the folder, but never with an
+empty folder, as a new volume has before a restore. Its image is the tag
+`editor-backup` of the same package as the editor's. The read-only mount of one
+folder of a volume needs Docker Engine 26 or later.
 
 Limits: a deleted draft stays in the history of the backup repository. The key
 can write, so someone who controls the server can also push to the backup; the
-branch protection below keeps the earlier history.
+branch protection below keeps the earlier history. A draft saved while a run
+reads it can reach the backup incomplete; the next run replaces it.
 
 **Set it up:**
 
@@ -364,14 +368,14 @@ branch protection below keeps the earlier history.
    `docker compose --project-name personal-editor -f ... logs drafts-backup`.
 
 The first run starts with the container, then one runs every hour. A failed run
-writes `The backup of the drafts failed.` with Git's reason to the log, and the
+writes `The backup of the drafts failed.` with the reason to the log, and the
 container becomes unhealthy within two minutes, as it does when no run has
 worked for two hours. `docker ps` shows it, and the update service fails while it
-lasts. To run a backup at once:
-`docker compose ... exec drafts-backup backup.sh`. To rotate the key, add a new
-deploy key, replace the file, recreate `drafts-backup` with
-`up -d --force-recreate drafts-backup`, check the log and delete the old key on
-GitHub.
+lasts. To run a backup at once, and clear that state after a fix, restart the
+service: `docker compose ... restart drafts-backup`. To rotate the key, create a
+new one at a new path as in step 2, add it as a deploy key, set
+`EDITOR_BACKUP_KEY_PATH` to it, run `up -d drafts-backup` with both files, check
+the log, and delete the old key on GitHub and on the server.
 
 **Restore into an empty volume.** With `P` set to the `docker compose` command
 above with both files, stop both services so nothing writes to the volume,
@@ -381,15 +385,16 @@ create the folder, copy the drafts of `main` and start again:
 $P stop
 $P run --rm --no-deps editor mkdir -p -m 0700 /data/drafts
 $P run --rm --no-deps -T drafts-backup sh -c \
-    'git clone --quiet --depth 1 "$BACKUP_REPOSITORY" /tmp/restore && git -C /tmp/restore archive HEAD' \
-  | $P run --rm --no-deps -T editor sh -c 'cd /data/drafts && tar -x -k && chmod 0600 ./*.json'
+    'git clone --quiet --bare --depth 1 "$BACKUP_REPOSITORY" /tmp/restore && git -C /tmp/restore archive HEAD' \
+  | $P run --rm --no-deps -T editor sh -c 'cd /data/drafts && tar -x --skip-old-files && chmod 0600 ./*.json'
 $P up -d --wait
 ```
 
-The clone stays in the backup container's memory, and `tar -k` never replaces a
-draft that is already there. To bring back one older version of a draft, find it
-in the history of the backup repository, then copy that file the same way, with
-the editor stopped:
+The clone stays in the backup container's memory, and a draft that is already
+in the folder stays as it is. To restore an older state of the backup, remove
+`--depth 1` and replace `HEAD` with the ID of a commit in its history. To bring
+back one version of a single draft, download that file from the backup
+repository, then copy it with the editor stopped:
 `$P run --rm --no-deps -T editor sh -c 'cat > /data/drafts/ID.json && chmod 0600 /data/drafts/ID.json' < ID.json`.
 
 ## Configuration
