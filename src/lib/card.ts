@@ -33,7 +33,7 @@ body {
 }
 .wordmark { font: 620 56px/.9 'Fraunces Variable', serif; letter-spacing: -.075em; }
 .wordmark span, .kicker { color: #513ba2; }
-main { display: flex; flex: 1; flex-direction: column; justify-content: center; min-height: 0; padding: 36px 0; overflow: hidden; }
+main { display: flex; flex: 1; flex-direction: column; justify-content: safe center; min-height: 0; padding: 36px 0; overflow: hidden; }
 /* the fit below measures the overflow, which a shrinking child would hide */
 main > * { flex-shrink: 0; }
 .kicker { margin: 0 0 18px; font: 600 26px/1.2 'Inter Variable', sans-serif; }
@@ -96,7 +96,7 @@ async function open() {
 function close() {
   const current = session;
   session = undefined;
-  current?.then(({ browser }) => browser.close(), () => {});
+  current?.then(({ browser }) => browser.close(), () => {}).catch(() => {});
 }
 
 /** Answers with the share card as a PNG image of {@link cardSize}. */
