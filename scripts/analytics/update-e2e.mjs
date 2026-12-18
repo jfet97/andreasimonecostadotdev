@@ -406,10 +406,13 @@ ANALYTICS_INTERVAL_SECONDS=1
   return bundle;
 }
 
-/** The commands of the update service that a server runs before it opts in, with the host overlay. */
+/**
+ * The commands of the update service that a server runs before it opts in, with the host overlay. They run
+ * without the flock prefix of the unit, as nothing else in the test removes images.
+ */
 function plainUpdate() {
   const unit = readFileSync(join(deploy, 'personal-site-update.service'), 'utf8');
-  const commands = [...unit.matchAll(/^ExecStart=\/usr\/bin\/docker (compose .+)$/gm)].map(([, line]) => line
+  const commands = [...unit.matchAll(/^ExecStart=\/usr\/bin\/flock \S+ \/usr\/bin\/docker (compose .+)$/gm)].map(([, line]) => line
     .replace('--project-name personal-site', `--project-name ${project.site}`)
     .replace('-f compose.yaml', '-f compose.yaml -f host.yaml').split(' '));
   assert.equal(commands.length, 2);

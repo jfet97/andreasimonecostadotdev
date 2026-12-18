@@ -132,12 +132,17 @@ Keep one account, the owner's, and keep the dashboard private:
 Needed on the server: the site as in [personal-site-update.service](personal-site-update.service), root,
 Python 3.9 or later, Docker with Compose, and a free loopback port 8085.
 
+The editor's update service removes images, and a pull fails when that happens beside it. With the
+editor on the same server, start each `docker pull` and each `site-analytics` command by hand under
+the lock of the update services, for example
+`flock /run/lock/personal-site-images.lock site-analytics update --retry`.
+
 1. Stop the timer: `systemctl stop personal-site-update.timer`. Take the tool from the release image,
    and read it: it runs as root.
 
    ```sh
    image=<SITE_IMAGE of the update service>
-   docker pull "$image"
+   flock /run/lock/personal-site-images.lock docker pull "$image"
    container=$(docker create --network none "$image")
    docker cp "$container:/usr/share/site-analytics/site-analytics.py" .
    docker rm "$container"
@@ -169,13 +174,14 @@ Python 3.9 or later, Docker with Compose, and a free loopback port 8085.
 
 4. Let the timer use the tool. Put this in
    `/etc/systemd/system/personal-site-update.service.d/zz-analytics.conf`, and leave other drop-ins in
-   place. Both commands of the service become one; the time limit leaves room for the first downloads.
+   place. Both commands of the service become one, with the lock that the editor's update service also takes;
+   the time limit leaves room for the first downloads and for a wait on that lock.
 
    ```ini
    [Service]
    ExecStart=
-   ExecStart=/usr/local/sbin/site-analytics update
-   TimeoutStartSec=15min
+   ExecStart=/usr/bin/flock /run/lock/personal-site-images.lock /usr/local/sbin/site-analytics update
+   TimeoutStartSec=30min
    ```
 
 5. Run it once, look at the result, and start the timer:
@@ -208,7 +214,8 @@ the site and these files always belong to the same tested release, and no other 
    spool stay.
 3. If a container does not become healthy, the tool goes back to the last good release, which it keeps
    on the server. The service fails once. Later runs only note in the log that they leave that release
-   alone, and the next release is tried as usual. `site-analytics update --retry` tries the same one again.
+   alone, and the next release is tried as usual. `site-analytics update --retry`, under the lock as in
+   [Opt in](#opt-in), tries the same one again.
 
 When only the statistics fail to start and their files did not change, the site is updated anyway, and the
 service fails at each run until they start again. A run that was killed is finished or undone by the next one.
@@ -260,7 +267,8 @@ installations only. A new redirect in `astro.config.mjs` also belongs in `$analy
 
 ## Maintain
 
-These commands work from any root shell and wait for a running update.
+These commands work from any root shell and wait for a running update. Run those that pull an image, such
+as `upgrade-goatcounter`, under the lock as in [Opt in](#opt-in).
 
 - **Retention:** GoatCounter deletes totals older than 730 days, once a day. To change it, use Settings in
   the dashboard. Delete old backups yourself, also those in `/var/lib/site-analytics/backups`.

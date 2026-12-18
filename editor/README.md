@@ -285,8 +285,10 @@ Keep the real values out of the repository.
     Install both units in `/etc/systemd/system`. If the registry login is not
     root's own, add a drop-in with `Environment=DOCKER_CONFIG=`. If the server
     needs more Compose files, the drop-in must clear `ExecStart=` and repeat all
-    three commands with them. The project name must be the one of step 8, as it
-    also names the drafts volume. Then run:
+    three commands with them, each with its `flock` prefix: the site's update
+    service takes the same lock, so neither removes images while the other
+    pulls. The project name must be the one of step 8, as it also names the
+    drafts volume. Then run:
 
     ```sh
     systemctl daemon-reload
@@ -359,6 +361,10 @@ reads it can reach the backup incomplete; the next run replaces it.
    docker compose --project-name personal-editor -f deploy/compose.editor.yaml \
      -f deploy/compose.editor-backup.yaml up -d --wait
    ```
+
+   When the update services of step 11 already run, put
+   `flock /run/lock/personal-site-images.lock` before this command, as before any
+   other `docker compose` command that pulls an image.
 
    Without a registry, build the image with
    `docker build --platform linux/arm64 --target editor-backup -t site-editor-backup:local .`
