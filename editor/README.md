@@ -370,7 +370,7 @@ reads it can reach the backup incomplete; the next run replaces it.
 The first run starts with the container, then one runs every hour. A failed run
 writes `The backup of the drafts failed.` with the reason to the log, and the
 container becomes unhealthy within two minutes, as it does when no run has
-worked for two hours. `docker ps` shows it, and the update service fails while it
+worked for two hours. After a failure, the next run starts five minutes later. `docker ps` shows it, and the update service fails while it
 lasts. To run a backup at once, and clear that state after a fix, restart the
 service: `docker compose ... restart drafts-backup`. To rotate the key, create a
 new one at a new path as in step 2, add it as a deploy key, set
@@ -379,7 +379,9 @@ both files, check the log, and delete the old key on GitHub and on the server.
 
 **Restore into an empty volume.** With `P` set to the `docker compose` command
 above with both files, stop both services so nothing writes to the volume,
-create the folder, copy the drafts of `main` and start again:
+create the folder, copy the drafts of `main` and start again. The update service
+of step 11 starts stopped services, so stop its timer first and start it again
+at the end, with `systemctl stop` and `systemctl start personal-editor-update.timer`.
 
 ```sh
 $P stop
