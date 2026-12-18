@@ -63,6 +63,11 @@ for (const edition of editions) {
   const home = await (await get(edition.home)).text();
   assert.ok(home.includes('href="/editor/"'), `${edition.home} should link to the editor`);
   assert.ok(home.includes(`href="${edition.privacy}"`), `${edition.home} should link to its privacy notice`);
+  const card = `/${edition.lang}/social/site.png`;
+  assert.ok(home.includes(`property="og:image" content="${canonicalOrigin}${card}"`), `${edition.home} should share its card`);
+  const cardImage = await get(card);
+  assert.equal(cardImage.headers.get('content-type'), 'image/png', `${card} should be a PNG image`);
+  await cardImage.body?.cancel();
   const notice = await (await get(edition.privacy)).text();
   assert.ok(notice.includes(`<html lang="${edition.lang}"`), `wrong language for ${edition.privacy}`);
   assert.ok(
