@@ -9,8 +9,9 @@ Type=oneshot
 WorkingDirectory=/opt/personal-site/editor
 Environment=EDITOR_IMAGE=ghcr.io/jfet97/andreasimonecostadotdev-release:editor
 Environment=EDITOR_BACKUP_IMAGE=ghcr.io/jfet97/andreasimonecostadotdev-release:editor-backup
-ExecStart=/usr/bin/docker compose --project-name personal-editor --env-file /etc/personal-site/editor/runtime.env -f compose.yaml pull
-ExecStart=/usr/bin/docker compose --project-name personal-editor --env-file /etc/personal-site/editor/runtime.env -f compose.yaml up -d --no-build --wait --wait-timeout 75
+# one lock for the update units of the site and the editor: an image prune breaks a pull that runs at the same time
+ExecStart=/usr/bin/flock /run/lock/personal-site-images.lock /usr/bin/docker compose --project-name personal-editor --env-file /etc/personal-site/editor/runtime.env -f compose.yaml pull
+ExecStart=/usr/bin/flock /run/lock/personal-site-images.lock /usr/bin/docker compose --project-name personal-editor --env-file /etc/personal-site/editor/runtime.env -f compose.yaml up -d --no-build --wait --wait-timeout 75
 # the image it replaced: only the editor's own, and only without a tag
-ExecStart=/usr/bin/docker image prune --force --filter label=org.opencontainers.image.title=personal-editor
+ExecStart=/usr/bin/flock /run/lock/personal-site-images.lock /usr/bin/docker image prune --force --filter label=org.opencontainers.image.title=personal-editor
 TimeoutStartSec=20min
