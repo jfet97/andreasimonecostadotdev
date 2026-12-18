@@ -1,0 +1,52 @@
+# Hourly backup of the drafts to a private Git repository. Use it together with compose.editor.yaml.
+services:
+  drafts-backup:
+    image: ${EDITOR_BACKUP_IMAGE:-site-editor-backup:local}
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    init: true
+    environment:
+      BACKUP_REPOSITORY: ${EDITOR_BACKUP_REPOSITORY:?Set EDITOR_BACKUP_REPOSITORY to the SSH URL of the backup repository}
+    secrets: [editor_backup_key]
+    # the editor creates the drafts folder when it starts
+    depends_on:
+      editor:
+        condition: service_healthy
+    volumes:
+      # only the drafts, read-only: the sessions file stays out of reach
+      - type: volume
+        source: drafts
+        target: /drafts
+        read_only: true
+        volume:
+          subpath: drafts
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,noexec,size=32m,uid=1000,gid=1000,mode=0700
+    pids_limit: 64
+    mem_limit: 128m
+    cpus: 0.5
+    logging:
+      driver: local
+      options:
+        max-size: "1m"
+        max-file: "3"
+    # unhealthy after a failed run, or when no run worked for two hours
+    healthcheck:
+      test: [CMD-SHELL, 'test -n "$$(find /tmp/last-success -mmin -125)"']
+      interval: 1m
+      timeout: 5s
+      retries: 1
+      start_period: 1m
+      start_interval: 2s
+    # its own network, apart from the editor and the proxy: it only connects to GitHub
+    networks: [backup]
+
+secrets:
+  editor_backup_key:
+    file: ${EDITOR_BACKUP_KEY_PATH:?Set EDITOR_BACKUP_KEY_PATH to the deploy key file}
+
+networks:
+  backup:

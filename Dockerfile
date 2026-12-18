@@ -37,6 +37,19 @@ USER node
 EXPOSE 8080
 CMD ["node", "editor/server/main.js"]
 
+FROM alpine:3.23.8@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2 AS editor-backup
+# ssh needs an account for its user ID, the same as the editor's
+RUN apk upgrade --no-cache \
+    && apk add --no-cache git openssh-client-default \
+    && adduser -D -H -u 1000 backup
+COPY editor/backup/github_known_hosts /etc/ssh/github_known_hosts
+COPY editor/backup/backup.sh editor/backup/run.sh /usr/local/bin/
+ENV GIT_SSH_COMMAND="ssh -i /run/secrets/editor_backup_key -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes \
+    -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/etc/ssh/github_known_hosts -o UserKnownHostsFile=/dev/null \
+    -o ConnectTimeout=30 -o ServerAliveInterval=15 -o ServerAliveCountMax=4"
+USER 1000:1000
+CMD ["run.sh"]
+
 FROM origin AS website
 COPY deploy/site.nginx.conf /etc/nginx/conf.d/default.conf
 COPY dist/ /usr/share/nginx/html/
