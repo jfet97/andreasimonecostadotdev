@@ -285,8 +285,10 @@ Keep the real values out of the repository.
     Install both units in `/etc/systemd/system`. If the registry login is not
     root's own, add a drop-in with `Environment=DOCKER_CONFIG=`. If the server
     needs more Compose files, the drop-in must clear `ExecStart=` and repeat all
-    three commands with them. The project name must be the one of step 8, as it
-    also names the drafts volume. Then run:
+    three commands with them, each with its `flock` prefix: the site's update
+    service takes the same lock, so neither removes images while the other
+    pulls. The project name must be the one of step 8, as it also names the
+    drafts volume. Then run:
 
     ```sh
     systemctl daemon-reload

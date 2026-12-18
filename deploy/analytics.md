@@ -169,12 +169,13 @@ Python 3.9 or later, Docker with Compose, and a free loopback port 8085.
 
 4. Let the timer use the tool. Put this in
    `/etc/systemd/system/personal-site-update.service.d/zz-analytics.conf`, and leave other drop-ins in
-   place. Both commands of the service become one; the time limit leaves room for the first downloads.
+   place. Both commands of the service become one, with the lock that the editor's update service also takes;
+   the time limit leaves room for the first downloads.
 
    ```ini
    [Service]
    ExecStart=
-   ExecStart=/usr/local/sbin/site-analytics update
+   ExecStart=/usr/bin/flock /run/lock/personal-site-images.lock /usr/local/sbin/site-analytics update
    TimeoutStartSec=15min
    ```
 
