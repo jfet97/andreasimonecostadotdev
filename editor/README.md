@@ -362,6 +362,10 @@ reads it can reach the backup incomplete; the next run replaces it.
      -f deploy/compose.editor-backup.yaml up -d --wait
    ```
 
+   When the update services of step 11 already run, put
+   `flock /run/lock/personal-site-images.lock` before this command, as before any
+   other `docker compose` command that pulls an image.
+
    Without a registry, build the image with
    `docker build --platform linux/arm64 --target editor-backup -t site-editor-backup:local .`
    With the update service of step 11, put the second file next to
