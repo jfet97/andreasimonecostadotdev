@@ -1,5 +1,5 @@
 ---
-title: "Lessons from Picos: Helping in a lock-free Waiter Queue, Part 1"
+title: "Lessons from Picos: Helping in a Lock-Free Waiter Queue, Part 1"
 description: "How Picos' lock-free waiter queue uses helping to let fibers complete each other's pending links, and what clients must do to use it correctly."
 date: "2026-12-18"
 lang: "en"
@@ -119,9 +119,9 @@ We in fact have as many as four main constructors, `Zero`, `One`, `Nil` and `Con
 
 ## The problem
 
-Let us imagine two concurrent fibers `A` and `B` running in parallel on different domains, which share a non-empty instance `q` of the queue through an atomic state. Both want to enqueue: `A` wants to insert `a`, while `B` wants to insert `b`.
+Let's imagine two concurrent fibers `A` and `B` running in parallel on different domains, which share a non-empty instance `q` of the queue through an atomic state. Both want to enqueue: `A` wants to insert `a`, while `B` wants to insert `b`.
 
-To understand the non-trivial nature of the problem let us try a first approach: each fiber links the last existing node in `q` to the new element and then proposes the resulting queue via a CAS.
+To understand the non-trivial nature of the problem let's try a first approach: each fiber links the last existing node in `q` to the new element and then proposes the resulting queue via a CAS.
 
 `A` wants to do:
 
@@ -254,7 +254,7 @@ flowchart TB
 
 The operation performed by `exec` is not atomic, but it is __idempotent__, so a lack of synchronization between fibers running on different domains does not create problems: if several fibers complete the same link, they all write the same pointer into `tl.next`. [^1]
 
-Let us suppose, moreover, that a domain stops an instant before writing into `tl.next` and resumes much later, when the node `tl` has even already left the queue. The link it is going to complete remains the one fixed when the queue in which `tl` was the `tail` was published. The write concerns the `next` field of that specific node, and its only possible successor is `o.cons`. So even if it arrives late it cannot do any harm, since other snapshots and the fields of all other nodes remain intact.
+Let's suppose, moreover, that a domain stops an instant before writing into `tl.next` and resumes much later, when the node `tl` has even already left the queue. The link it is going to complete remains the one fixed when the queue in which `tl` was the `tail` was published. The write concerns the `next` field of that specific node, and its only possible successor is `o.cons`. So even if it arrives late it cannot do any harm, since other snapshots and the fields of all other nodes remain intact.
 
 ## snoc
 
@@ -299,7 +299,7 @@ The other procedures instead create a `One` with `tail = cons`, without leaving 
 
 ## The clients
 
-Let us now see how a client should use this queue focusing on the case it was designed for, namely multiple fibers competing over the same queue while running in parallel on different domains.
+Let's now see how a client should use this queue focusing on the case it was designed for, namely multiple fibers competing over the same queue while running in parallel on different domains.
 
 In all three use cases (mutexes, condition variables and semaphores) Picos stores the queue `Q.t`, directly or wrapped in another type, inside an `Atomic.t`:
 
