@@ -22,7 +22,7 @@ const { lang, title, description = copy[lang].introduction, alternate, section, 
 const labels = copy[lang];
 const other = opposite(lang);
 const canonical = new URL(Astro.url.pathname, Astro.site);
-const socialImage = new URL(image ?? '/images/avatar.jpg', Astro.site);
+const socialImage = new URL(image ?? `/${lang}/social/site.png`, Astro.site);
 const favicon = await getImage({ src: avatar, width: 32, height: 32, fit: 'cover', format: 'png' });
 const feed = localPath(lang, '/index.xml');
 const year = new Date().getUTCFullYear();
@@ -60,6 +60,7 @@ const nav = [
     <meta property="og:description" content={description} />
     <meta property="og:url" content={canonical} />
     <meta property="og:image" content={socialImage} />
+    <meta name="twitter:card" content="summary_large_image" />
     <script is:inline>
       try {
         const theme = localStorage.getItem('editorial-theme');

@@ -15,6 +15,9 @@ export async function getPosts(includeDrafts = false) {
 }
 
 export const postPath = (post: Post) => localPath(post.data.lang, `/posts/${encodeURIComponent(post.data.slug)}/`);
+// the image that links to a page show: an article's own image, or a card with its title
+export const shareImage = (post: Post) =>
+  post.data.featuredImage ?? `/${post.data.lang}/social/posts/${encodeURIComponent(post.data.slug)}.png`;
 export const termSlug = (label: string) => label.toLowerCase().replace(/[^\p{L}\p{N}\s-]/gu, '').trim().replace(/\s+/g, '-');
 export const termPath = (lang: Language, taxonomy: Taxonomy, slug: string) =>
   localPath(lang, `/${taxonomy}/${encodeURIComponent(slug)}/`);
