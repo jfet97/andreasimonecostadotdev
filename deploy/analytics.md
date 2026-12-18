@@ -132,6 +132,11 @@ Keep one account, the owner's, and keep the dashboard private:
 Needed on the server: the site as in [personal-site-update.service](personal-site-update.service), root,
 Python 3.9 or later, Docker with Compose, and a free loopback port 8085.
 
+The editor's update service removes images, and a pull fails when that happens beside it. With the
+editor on the same server, start each `docker pull` and each `site-analytics` command by hand under
+the lock of the update services, for example
+`flock /run/lock/personal-site-images.lock site-analytics update --retry`.
+
 1. Stop the timer: `systemctl stop personal-site-update.timer`. Take the tool from the release image,
    and read it: it runs as root.
 

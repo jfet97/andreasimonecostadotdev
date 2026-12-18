@@ -12,4 +12,5 @@ Environment=SITE_IMAGE=ghcr.io/jfet97/andreasimonecostadotdev-release:latest
 # one lock for the update units of the site and the editor: an image prune breaks a pull that runs at the same time
 ExecStart=/usr/bin/flock /run/lock/personal-site-images.lock /usr/bin/docker compose --project-name personal-site -f compose.yaml pull website
 ExecStart=/usr/bin/flock /run/lock/personal-site-images.lock /usr/bin/docker compose --project-name personal-site -f compose.yaml up -d --no-build --wait --wait-timeout 75 website
-TimeoutStartSec=3min
+# the wait for the lock counts: an editor update holds it while it pulls a new image
+TimeoutStartSec=20min
