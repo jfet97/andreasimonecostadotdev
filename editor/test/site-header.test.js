@@ -456,12 +456,14 @@ test('Sign out asks on the editor and returns to the same page; the drafts stay'
   assert.equal(await session(context), undefined);
 
   // a page restored from the back-forward cache shows Login before it asks again
+  // the page asks during the event, so the wait for the answer starts before it
+  const asked = other.waitForResponse(hintUrl);
   const restored = await other.evaluate(() => {
     dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
     return [...document.querySelectorAll('.language-and-login a')].filter((link) => !(/** @type {HTMLElement} */ (link)).hidden).map((link) => link.textContent);
   });
   assert.deepEqual(restored, ['IT', 'Login']);
-  await other.waitForResponse(hintUrl);
+  await asked;
   assert.deepEqual(await shown(other), ['IT', 'Login']);
 
   // Back shows the editor's page, now without a form, then the article as a visitor sees it
