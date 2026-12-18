@@ -148,7 +148,8 @@ jobs:
             | jq -r '[.. | objects | .Labels? // empty | .["org.opencontainers.image.revision"] // empty][0]') || commit=''
           if [[ "$commit" =~ ^[0-9a-f]{40}$ ]] && git fetch --quiet --depth=1 origin "$commit" \
             && git diff --quiet "$commit" HEAD -- Dockerfile .dockerignore package.json package-lock.json astro.config.mjs \
-              src static/images/avatar.jpg editor deploy/compose.editor.yaml ':!editor/test' ':!editor/README.md'; then
+              src static/images/avatar.jpg editor deploy/compose.editor.yaml deploy/compose.editor-backup.yaml \
+              ':!editor/test' ':!editor/README.md'; then
             echo "The editor is the same as in $commit."
           else
             echo 'changed=true' >> "$GITHUB_OUTPUT"
@@ -162,6 +163,9 @@ jobs:
             --build-arg BUILDKIT_INLINE_CACHE=1 --cache-from "$IMAGE:editor" \
             --label "org.opencontainers.image.revision=$GITHUB_SHA" --label org.opencontainers.image.title=personal-editor \
             -t "$IMAGE:editor-sha-$GITHUB_SHA" .
+          docker build --platform linux/arm64 --target editor-backup --provenance=false \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" --label org.opencontainers.image.title=personal-editor \
+            -t "$IMAGE:editor-backup-sha-$GITHUB_SHA" .
       - name: Start it as on the server, and preview a diagram
         if: steps.editor.outputs.changed == 'true'
         shell: bash
@@ -179,11 +183,27 @@ jobs:
           docker compose up -d --no-build --wait --wait-timeout 75 || { docker compose logs; exit 1; }
           docker compose exec -T editor node --input-type=module < scripts/smoke-editor.mjs
           docker compose down -v
+      - name: Back up a draft as on the server
+        if: steps.editor.outputs.changed == 'true'
+        shell: bash
+        env:
+          SITE_HOST: site.example
+          EDITOR_HOSTNAME: editor.example
+          EDITOR_OWNER_ID: 1
+          EDITOR_GITHUB_CLIENT_ID: smoke
+          EDITOR_GITHUB_CLIENT_SECRET_PATH: ${{ runner.temp }}/client-secret
+        run: |
+          export EDITOR_IMAGE="$IMAGE:editor-sha-$GITHUB_SHA" EDITOR_BACKUP_IMAGE="$IMAGE:editor-backup-sha-$GITHUB_SHA"
+          sh scripts/smoke-editor-backup.sh
+          # without a key, GitHub refuses the sign-in only after ssh accepted its host key
+          answer=$(docker run --rm "$EDITOR_BACKUP_IMAGE" sh -c '$GIT_SSH_COMMAND -T git@github.com 2>&1' || true)
+          grep -F 'git@github.com: Permission denied (publickey).' <<< "$answer"
       - name: Push it to GHCR
         if: steps.editor.outputs.changed == 'true'
         shell: bash
         run: |
           docker push "$IMAGE:editor-sha-$GITHUB_SHA"
+          docker push "$IMAGE:editor-backup-sha-$GITHUB_SHA"
           main_tip=$(git ls-remote --exit-code origin refs/heads/main | cut -f1)
           test -n "$main_tip"
           if [ "$main_tip" != "$GITHUB_SHA" ]; then
@@ -192,3 +212,5 @@ jobs:
           fi
           docker tag "$IMAGE:editor-sha-$GITHUB_SHA" "$IMAGE:editor"
           docker push "$IMAGE:editor"
+          docker tag "$IMAGE:editor-backup-sha-$GITHUB_SHA" "$IMAGE:editor-backup"
+          docker push "$IMAGE:editor-backup"
