@@ -388,7 +388,7 @@ flowchart TB
   end
 ```
 
-## Conclusion
+## Wrapping up
 
 In this article we have examined together what the main idea is behind the lock-free queue of Picos: _helping_. Thanks to this mechanism no fiber ever has to wait for another to complete its own work. If a CAS fails it is only because another one has succeeded, so someone always makes progress.
 
