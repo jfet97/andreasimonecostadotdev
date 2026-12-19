@@ -21,6 +21,7 @@ const portrait = home.match(/\bsrc=["']?(\/_astro\/[^\s"'<>]+\.webp)(?=[\s"'>])/
 assert.ok(portrait, 'the homepage should use an optimized image');
 const image = await get(portrait[1]);
 assert.equal(image.headers.get('content-type'), 'image/webp');
+assert.match(image.headers.get('cache-control') ?? '', /max-age=31536000/, 'built assets should stay in the browser cache');
 await image.body?.cancel();
 
 const editions = [
@@ -45,7 +46,9 @@ for (const edition of editions) {
     `the sitemap index should list ${edition.sitemap}`,
   );
   const alternate = editions.find(({ lang }) => lang !== edition.lang);
-  const article = await (await get(edition.article)).text();
+  const articleResponse = await get(edition.article);
+  assert.equal(articleResponse.headers.get('cache-control'), 'no-cache', `${edition.article} should be checked again before it is shown`);
+  const article = await articleResponse.text();
   const canonical = canonicalOrigin + edition.article;
   assert.ok(article.includes(`<html lang="${edition.lang}"`), `wrong language for ${edition.article}`);
   assert.ok(article.includes(`rel="canonical" href="${canonical}"`), `wrong canonical URL for ${edition.article}`);
