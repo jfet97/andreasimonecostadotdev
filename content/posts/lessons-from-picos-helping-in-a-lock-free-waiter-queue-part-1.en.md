@@ -12,8 +12,6 @@ tags: ["picos","ocaml5","lock-free","helping","cas","data-structures","multicore
 
 ## Introduction
 
-In the age of AI, on the verge of an existential crisis, I decided to make the best of a bad situation. So I set out to truly understand some ideas and techniques that have interested me for a long time. I am a simple programmer: AI certainly already knows more than I do, writes code faster than I do and likely better code than mine, and there won't be room for my "species" for long, probably. But if there is something it will never be able to take away from me, it is the satisfaction I feel after internalizing something I did not know before.
-
 I am particularly interested in concurrency systems that use user-level fibers. I would like to understand how runtimes built with algebraic effects work to run fibers concurrently on a single core or in parallel on multiple cores, and how they handle scheduling, cancellation and structured concurrency.
 
 OCaml 5 seems to have everything needed to accompany me on this journey. [Picos](https://github.com/ocaml-multicore/picos) is a good example to study: opinionated as it may be, it offers the tools to build runtimes of this kind.
