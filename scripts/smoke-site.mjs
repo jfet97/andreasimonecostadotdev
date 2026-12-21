@@ -89,6 +89,11 @@ for (const edition of editions) {
 
 assert.ok(!posts.some((post) => post.path === draft), '/posts.json should exclude drafts');
 
+// a forum post still shows the card from before the Picos article lost "Part 1"
+const formerCard = await get('/en/social/posts/lessons-from-picos-helping-in-a-lock-free-waiter-queue-part-1.png');
+assert.equal(formerCard.headers.get('content-type'), 'image/png', 'the card at the former Picos address should stay');
+await formerCard.body?.cancel();
+
 const missing = await (await get(draft, 404)).text();
 assert.ok(missing.includes('Page not found'), 'the static origin should serve the site 404');
 console.log('Site smoke checks passed: health, images, bilingual article URLs, comments provider, feeds, sitemaps, article index, editor link and draft exclusion.');
