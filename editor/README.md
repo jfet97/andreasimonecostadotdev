@@ -135,7 +135,12 @@ and language. The row shows what is not published yet, such as "Unpublished
 changes", with a Resume link for each such draft, so a draft that became
 outdated stays within reach next to a newer one.
 A draft without changes, such as an article that was only opened, shows nothing:
-it stays stored, and Edit opens it again while `main` has the same version. To
+it stays stored, and Edit opens it again while `main` has the same version.
+Once `main` has another version, for example after a pull request made outside
+the editor, such a draft is only a copy of an old version that Publish refuses
+as stale. If it has no open pull request either, Edit deletes it, and the
+published list deletes the copies of a file that `main` no longer has, such as
+an article renamed outside the editor. Its text is in the history of `main`. To
 tell, the editor compares the file that the draft would publish with the blob ID
 it recorded: the one in its open pull request, or else the one in its last merge
 commit, or the one it read. If someone changed the file in the pull request on
