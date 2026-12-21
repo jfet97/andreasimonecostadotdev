@@ -1243,26 +1243,38 @@ describe('editing published articles', () => {
     const { github } = editor;
     const client = editor.client();
     await client.signIn(owner.login);
-    const [name, kept] = ['What the heck are reverse mapped types?.en.md', 'Quando (non) usare i generici.it.md'];
-    list([name, kept]);
+    const [name, other] = ['What the heck are reverse mapped types?.en.md', 'Quando (non) usare i generici.it.md'];
+    list([name, other]);
     const path = `content/posts/${name}`;
     const draft = (await open(client, name)).data.draft;
     const sent = await publish(client, (await save(client, draft, { description: 'Published by the editor.' })).data.draft);
     assert.equal(sent.status, 200, JSON.stringify(sent.data));
     github.merge(sent.data.pull.number);
     assert.equal((await client.json(`/editor/api/drafts/${draft.id}/status`)).data.state, 'merged');
-    const mine = (await save(client, (await open(client, kept)).data.draft, { description: 'Not published yet.' })).data.draft;
+    // a draft whose pull request is still open
+    const pending = (await save(client, (await open(client, other)).data.draft, { description: 'Submitted.' })).data.draft;
+    assert.equal((await publish(client, pending)).status, 200);
 
     // a merge that the site does not list yet: the file is on main, so the draft stays
     serve(publishedIndex);
     assert.equal((await client.json('/editor/api/published')).status, 200);
     assert.equal((await client.json(`/editor/api/drafts/${draft.id}`)).status, 200);
 
-    // renamed outside the editor: the copy goes, the draft with text of its own stays
-    github.push('main', { [path]: null, [`content/posts/${kept}`]: null });
+    // renamed outside the editor, while GitHub does not answer about files: the copy stays
+    github.push('main', { [path]: null, [`content/posts/${other}`]: null });
+    const { fetch } = globalThis;
+    globalThis.fetch = (url, init) => String(url).includes('/contents/') ? Promise.reject(new TypeError('fetch failed')) : fetch(url, init);
+    try {
+      assert.equal((await client.json('/editor/api/published')).status, 200);
+    } finally {
+      globalThis.fetch = fetch;
+    }
+    assert.equal((await client.json(`/editor/api/drafts/${draft.id}`)).status, 200);
+
+    // once GitHub answers, the copy goes and the draft with the open pull request stays
     assert.equal((await client.json('/editor/api/published')).status, 200);
     assert.equal((await client.json(`/editor/api/drafts/${draft.id}`)).status, 404);
-    assert.equal((await client.json(`/editor/api/drafts/${mine.id}`)).data.draft.fields.description, 'Not published yet.');
+    assert.equal((await client.json(`/editor/api/drafts/${pending.id}`)).status, 200);
   });
 
   test('opens only Markdown files that the site lists, from content/posts, as main has them', async () => {

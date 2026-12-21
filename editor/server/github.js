@@ -208,13 +208,19 @@ export class Publisher {
        * Each candidate first records what happened to its pull request on GitHub, under its own lock, so a
        * pull request that someone closed or merged does not keep an outdated draft in use. The open pull request
        * of a first publication does not count: its draft is another article with the same file name. The other
-       * drafts of this file that only copy an older version are deleted.
+       * drafts of this file that only copy an older version are deleted; the ones after the reused draft are not
+       * refreshed, so their recorded open pull request keeps them.
        */
       /** @type {import('./drafts.js').Draft | undefined} */
       let reused;
       /** @type {import('./drafts.js').Draft[]} */
       const others = [];
-      for (const { id } of (await this.store.list()).filter((draft) => draft.path === article.file)) {
+      for (const listed of (await this.store.list()).filter((draft) => draft.path === article.file)) {
+        if (reused) {
+          others.push(listed);
+          continue;
+        }
+        const { id } = listed;
         const current = await this.store.lock(id, async () => {
           const stored = await this.store.get(id);
           return stored && (await this.#refresh(github, stored)).draft;
@@ -225,7 +231,7 @@ export class Publisher {
         });
         if (!current) continue;
         const submitted = (current.source || current.published) && current.submission?.state === 'open';
-        if (!reused && (submitted || current.upstream?.sha === found.sha)) reused = current;
+        if (submitted || current.upstream?.sha === found.sha) reused = current;
         else others.push(current);
       }
       for (const other of others) await this.#discardCopy(other, found.sha);
@@ -243,16 +249,21 @@ export class Publisher {
   /**
    * For the published list: deletes the copies whose file the site does not list and the base branch no longer
    * has, such as an article renamed outside the editor. A file that the site lists only after its release is
-   * still on the branch. It waits three seconds at most, and a draft without a clear answer stays.
+   * still on the branch. It waits three seconds at most, a draft without a clear answer stays, and a failure
+   * only goes to the log, so the list never depends on it.
    * @param {string} token @param {Set<string>} listed the files that the site lists, such as content/posts/a.en.md
    */
   async discardMoved(token, listed) {
-    const github = this.client(token, AbortSignal.timeout(3_000));
-    const copies = (await this.store.list()).filter((draft) => draft.path && !listed.has(draft.path) && isCopy(draft));
-    await Promise.all(copies.map(async (draft) => {
-      const file = await github.file(/** @type {string} */ (draft.path), this.baseBranch).catch(() => undefined);
-      if (file === null) await this.#discardCopy(draft);
-    }));
+    try {
+      const github = this.client(token, AbortSignal.timeout(3_000));
+      const copies = (await this.store.list()).filter((draft) => draft.path && !listed.has(draft.path) && isCopy(draft));
+      await Promise.all(copies.map(async (draft) => {
+        const file = await github.file(/** @type {string} */ (draft.path), this.baseBranch).catch(() => undefined);
+        if (file === null) await this.#discardCopy(draft);
+      }));
+    } catch (error) {
+      console.error('Could not delete the copies of articles that left the base branch:', error);
+    }
   }
 
   /**
