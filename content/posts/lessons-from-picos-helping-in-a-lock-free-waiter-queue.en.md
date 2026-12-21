@@ -1,9 +1,9 @@
 ---
-title: "Lessons from Picos: Helping in a Lock-Free Waiter Queue, Part 1"
+title: "Lessons from Picos: Helping in a Lock-Free Waiter Queue"
 description: "How Picos' lock-free waiter queue uses helping to let fibers complete each other's pending links, and what clients must do to use it correctly."
 date: "2026-12-18"
 lang: "en"
-slug: "lessons-from-picos-helping-in-a-lock-free-waiter-queue-part-1"
+slug: "lessons-from-picos-helping-in-a-lock-free-waiter-queue"
 translation: "picos-waiter-queue-part-1"
 categories: ["OCaml","concurrency","lock-free programming"]
 series: ["Picos"]
@@ -16,7 +16,7 @@ I am particularly interested in concurrency systems that use user-level fibers. 
 
 OCaml 5 seems to have everything needed to accompany me on this journey. [Picos](https://github.com/ocaml-multicore/picos) is a good example to study: opinionated as it may be, it offers the tools to build runtimes of this kind.
 
-In this article I will tackle the mechanisms underlying the [lock-free waiter queue](https://github.com/ocaml-multicore/picos/blob/main/lib/picos_std.sync/q.ml) that Picos uses to implement mutexes, condition variables and semaphores. In the next article I will instead focus on how this queue was typed, on the techniques we can take home and on some considerations regarding the [polymorphic variants](https://ocaml.org/manual/5.5/polyvariant.html) of OCaml.
+In this article I will tackle the mechanisms underlying the [lock-free waiter queue](https://github.com/ocaml-multicore/picos/blob/main/lib/picos_std.sync/q.ml) that Picos uses to implement mutexes, condition variables and semaphores. In a future article I will instead focus on how this queue was typed, on the techniques we can take home and on some considerations regarding the [polymorphic variants](https://ocaml.org/manual/5.5/polyvariant.html) of OCaml.
 
 > [!WARNING]
 > The article requires reasonable familiarity with the OCaml language, with the semantics of atomic operations such as CAS (compare-and-swap) and exchange (atomic swap) and, more generally, with lock-free programming.
@@ -220,7 +220,7 @@ Moreover, the procedures that traverse the queue such as `iter` and `remove` nec
 
 `T` is an _unboxed_ wrapper, hence with no runtime cost, around `queue`. It serves mainly to hide the index with an existential type, so that the empty queue and the non-empty one have the same type, `'a t`, and can be stored in the same atomic state.
 
-`S` is a second _unboxed_ wrapper that hides the indices `` `Nil `` and `` `Cons `` with an existential type to generate a `spine`. In the next article we will see why the recursion of `tdt` goes through `spine` instead of being direct.
+`S` is a second _unboxed_ wrapper that hides the indices `` `Nil `` and `` `Cons `` with an existential type to generate a `spine`. In a future article we will see why the recursion of `tdt` goes through `spine` instead of being direct.
 
 ## exec
 
@@ -392,7 +392,7 @@ flowchart TB
 
 In this article we have examined together what the main idea is behind the lock-free queue of Picos: _helping_. Thanks to this mechanism no fiber ever has to wait for another to complete its own work. If a CAS fails it is only because another one has succeeded, so someone always makes progress.
 
-I would like to devote the next article to the types of the internal data structures, which are at once cause and effect of the way the various procedures are implemented. I would particularly like to explore the combination of GADTs and polymorphic variants. I believe I have understood it, and then we will see together whether I have understood it correctly. If I still have the strength I will also try to compare it with a typing based on ordinary variants, spending a few words on the tradeoffs.
+I would like to devote a future article to the types of the internal data structures, which are at once cause and effect of the way the various procedures are implemented. I would particularly like to explore the combination of GADTs and polymorphic variants. I believe I have understood it, and then we will see together whether I have understood it correctly. If I still have the strength I will also try to compare it with a typing based on ordinary variants, spending a few words on the tradeoffs.
 
 [^1]: In reality idempotence alone is not enough: in C or C++ a data race is undefined behavior, even when all the writes involved write the same value. OCaml 5 instead offers stronger guarantees: its [memory model](https://ocaml.org/manual/5.5/memorymodel.html) limits the effects of a data race to just the location involved and never compromises type safety.
 

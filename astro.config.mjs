@@ -26,5 +26,6 @@ export default defineConfig({
     '/learning': '/courses/',
     '/it/myself': '/it/about-me/',
     '/it/learning': '/it/courses/',
+    '/posts/lessons-from-picos-helping-in-a-lock-free-waiter-queue-part-1': '/posts/lessons-from-picos-helping-in-a-lock-free-waiter-queue/',
   },
 });
