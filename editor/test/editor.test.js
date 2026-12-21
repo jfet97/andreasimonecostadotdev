@@ -1215,6 +1215,56 @@ describe('editing published articles', () => {
     assert.match(/** @type {string} */ (github.file('main', path)), /Changed on GitHub\./);
   });
 
+  test('Edit deletes the drafts that only copy an older version, and keeps every draft with text of its own', async () => {
+    const { github } = editor;
+    const client = editor.client();
+    await client.signIn(owner.login);
+    const name = 'Optional chaining nel type system.it.md';
+    const path = `content/posts/${name}`;
+    list([name]);
+    const mine = (await save(client, (await open(client, name)).data.draft, { body: 'My unpublished text.\n' })).data.draft;
+
+    // a change made outside the editor: Edit starts from it, next to the draft with text of its own
+    const second = `${legacyFile(name)}\nUna riga.\n`;
+    github.push('main', { [path]: second });
+    const copy = (await open(client, name)).data.draft;
+    assert.notEqual(copy.id, mine.id);
+
+    // another one: the draft that only copies the second version goes
+    github.push('main', { [path]: `${second}\nAltro.\n` });
+    const latest = await open(client, name);
+    assert.equal(latest.status, 201);
+    assert.equal((await client.json(`/editor/api/drafts/${copy.id}`)).status, 404);
+    assert.equal((await client.json(`/editor/api/drafts/${mine.id}`)).data.draft.fields.body, 'My unpublished text.\n', 'the text stays');
+    assert.equal((await open(client, name)).data.draft.id, latest.data.draft.id, 'the current copy stays');
+  });
+
+  test('the published list deletes the copies of an article that left main, after a merge too', async () => {
+    const { github } = editor;
+    const client = editor.client();
+    await client.signIn(owner.login);
+    const [name, kept] = ['What the heck are reverse mapped types?.en.md', 'Quando (non) usare i generici.it.md'];
+    list([name, kept]);
+    const path = `content/posts/${name}`;
+    const draft = (await open(client, name)).data.draft;
+    const sent = await publish(client, (await save(client, draft, { description: 'Published by the editor.' })).data.draft);
+    assert.equal(sent.status, 200, JSON.stringify(sent.data));
+    github.merge(sent.data.pull.number);
+    assert.equal((await client.json(`/editor/api/drafts/${draft.id}/status`)).data.state, 'merged');
+    const mine = (await save(client, (await open(client, kept)).data.draft, { description: 'Not published yet.' })).data.draft;
+
+    // a merge that the site does not list yet: the file is on main, so the draft stays
+    serve(publishedIndex);
+    assert.equal((await client.json('/editor/api/published')).status, 200);
+    assert.equal((await client.json(`/editor/api/drafts/${draft.id}`)).status, 200);
+
+    // renamed outside the editor: the copy goes, the draft with text of its own stays
+    github.push('main', { [path]: null, [`content/posts/${kept}`]: null });
+    assert.equal((await client.json('/editor/api/published')).status, 200);
+    assert.equal((await client.json(`/editor/api/drafts/${draft.id}`)).status, 404);
+    assert.equal((await client.json(`/editor/api/drafts/${mine.id}`)).data.draft.fields.description, 'Not published yet.');
+  });
+
   test('opens only Markdown files that the site lists, from content/posts, as main has them', async () => {
     const { github, site } = editor;
     const client = editor.client();

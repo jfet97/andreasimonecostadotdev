@@ -141,6 +141,13 @@ export function hasChanges(draft) {
 }
 
 /**
+ * Whether a draft is only a copy of a published version: no changes of its own and no open pull request.
+ * @param {import('./drafts.js').Draft} draft
+ */
+const isCopy = (draft) => Boolean((draft.source || draft.published) && draft.upstream)
+  && draft.submission?.state !== 'open' && hasChanges(draft) === false;
+
+/**
  * The outcome of one named GitHub Actions job on a commit, from its latest run. A check with
  * another name, or from another app, cannot stand in for it.
  * @param {CheckRun[]} runs @param {string} name @returns {'pending' | 'failed' | 'passed'}
@@ -200,8 +207,13 @@ export class Publisher {
        * The draft that edits this version, or one with an open pull request, which then shows any conflict.
        * Each candidate first records what happened to its pull request on GitHub, under its own lock, so a
        * pull request that someone closed or merged does not keep an outdated draft in use. The open pull request
-       * of a first publication does not count: its draft is another article with the same file name.
+       * of a first publication does not count: its draft is another article with the same file name. The other
+       * drafts of this file that only copy an older version are deleted.
        */
+      /** @type {import('./drafts.js').Draft | undefined} */
+      let reused;
+      /** @type {import('./drafts.js').Draft[]} */
+      const others = [];
       for (const { id } of (await this.store.list()).filter((draft) => draft.path === article.file)) {
         const current = await this.store.lock(id, async () => {
           const stored = await this.store.get(id);
@@ -213,8 +225,11 @@ export class Publisher {
         });
         if (!current) continue;
         const submitted = (current.source || current.published) && current.submission?.state === 'open';
-        if (submitted || current.upstream?.sha === found.sha) return { draft: current, reused: true };
+        if (!reused && (submitted || current.upstream?.sha === found.sha)) reused = current;
+        else others.push(current);
       }
+      for (const other of others) await this.#discardCopy(other, found.sha);
+      if (reused) return { draft: reused, reused: true };
       const draft = await this.store.create({
         fields: source.fields,
         path: article.file,
@@ -222,6 +237,33 @@ export class Publisher {
         upstream: { sha: found.sha, commit },
       });
       return { draft, reused: false };
+    });
+  }
+
+  /**
+   * For the published list: deletes the copies whose file the site does not list and the base branch no longer
+   * has, such as an article renamed outside the editor. A file that the site lists only after its release is
+   * still on the branch. It waits three seconds at most, and a draft without a clear answer stays.
+   * @param {string} token @param {Set<string>} listed the files that the site lists, such as content/posts/a.en.md
+   */
+  async discardMoved(token, listed) {
+    const github = this.client(token, AbortSignal.timeout(3_000));
+    const copies = (await this.store.list()).filter((draft) => draft.path && !listed.has(draft.path) && isCopy(draft));
+    await Promise.all(copies.map(async (draft) => {
+      const file = await github.file(/** @type {string} */ (draft.path), this.baseBranch).catch(() => undefined);
+      if (file === null) await this.#discardCopy(draft);
+    }));
+  }
+
+  /**
+   * Deletes a draft that only copies a published version that the base branch no longer has: Publish would
+   * refuse it as stale, and its text is in the branch's history. A save since the draft was read keeps it.
+   * @param {import('./drafts.js').Draft} draft @param {string} [current] the file's blob ID on the base branch
+   */
+  async #discardCopy(draft, current) {
+    if (!isCopy(draft) || draft.upstream?.sha === current) return;
+    await this.store.remove(draft.id, draft.revision).catch((/** @type {unknown} */ error) => {
+      if (!(error instanceof HttpError)) throw error;
     });
   }
 

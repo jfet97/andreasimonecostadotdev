@@ -345,11 +345,15 @@ export async function startGitHub({ clientId, clientSecret, repository, users })
       checks.set(commit, [...(checks.get(commit) ?? []), run]);
       return run;
     },
-    /** pushes a commit that someone else made to a branch @param {string} branch @param {Record<string, string>} files */
+    /** pushes a commit that someone else made to a branch; null deletes a file @param {string} branch @param {Record<string, string | null>} files */
     push(branch, files) {
       const head = refs.get(branch) ?? '';
       const tree = new Map(trees.get(commits.get(head)?.tree ?? ''));
       for (const [path, content] of Object.entries(files)) {
+        if (content === null) {
+          tree.delete(path);
+          continue;
+        }
         blobs.set(blob(content), content);
         tree.set(path, blob(content));
       }

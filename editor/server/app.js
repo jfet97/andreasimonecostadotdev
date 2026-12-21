@@ -279,7 +279,9 @@ export async function createEditor(config) {
 
     if (path === '/editor/api/session' && method === 'GET') return sendJson(res, 200, { login: session.login, id: session.userId });
     if (path === '/editor/api/published' && method === 'GET') {
-      return sendJson(res, 200, { site: config.siteOrigin, posts: await publishedArticles(config.siteOrigin) });
+      const posts = await publishedArticles(config.siteOrigin);
+      await publisher.discardMoved(session.token, new Set(posts.flatMap(({ source }) => source ? [`content/posts/${source}`] : [])));
+      return sendJson(res, 200, { site: config.siteOrigin, posts });
     }
     if (path === '/editor/api/published/edit' && method === 'POST') {
       // a file name from the published list, or an article address from the site's Edit link
