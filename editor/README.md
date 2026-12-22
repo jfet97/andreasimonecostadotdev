@@ -283,14 +283,16 @@ Keep the real values out of the repository.
 11. **Keep the editor up to date**: every release of the site whose commit changes
     the editor also publishes its image, as the tag `editor` of the site's
     private package. [personal-editor-update.service](../deploy/personal-editor-update.service)
-    and its timer fetch it every minute, restart the editor only when the
-    image is new, and then remove the old one. Drafts and sessions stay. Put
+    and its timer ask for it every minute, pull it and restart the editor only
+    when it is new, and then remove the old one. Drafts and sessions stay.
+    Install [image-update.py](../deploy/image-update.py), which does this, as
+    `/usr/local/sbin/image-update`, mode 0755. Put
     `compose.editor.yaml` in `/opt/personal-site/editor/compose.yaml` and the
     variables of step 8 in `/etc/personal-site/editor/runtime.env`, mode 0600.
     Install both units in `/etc/systemd/system`. If the registry login is not
     root's own, add a drop-in with `Environment=DOCKER_CONFIG=`. If the server
-    needs more Compose files, the drop-in must clear `ExecStart=` and repeat all
-    three commands with them, each with its `flock` prefix: the site's update
+    needs more Compose files, the drop-in must clear `ExecStart=` and repeat the
+    command with them and with its `flock` prefix: the site's update
     service takes the same lock, so neither removes images while the other
     pulls. The project name must be the one of step 8, as it also names the
     drafts volume. Then run:
@@ -301,8 +303,13 @@ Keep the real values out of the repository.
     ```
 
     The service does not update `compose.yaml` itself: copy it again when
-    `compose.editor.yaml` changes. If a new image does not become healthy, the
-    service fails and keeps the old image on the disk. To go back to an older
+    `compose.editor.yaml` changes. A run that finds nothing new leaves no line in
+    the journal and touches `/run/personal-editor-update/success`. If a new image
+    does not become healthy, the service fails and keeps the old image on the
+    disk. When containers do not start or the registry does not answer, it also
+    fails at each run; it downloads the same images again every half hour at
+    most. To pull without asking, run the command of the service by hand, with
+    its `Environment` values and `--force` after `compose`. To go back to an older
     version, run `systemctl disable --now personal-editor-update.timer` and start
     the editor with `EDITOR_IMAGE` set to the package's tag `editor-sha-COMMIT`.
 
@@ -374,7 +381,7 @@ reads it can reach the backup incomplete; the next run replaces it.
    Without a registry, build the image with
    `docker build --platform linux/arm64 --target editor-backup -t site-editor-backup:local .`
    With the update service of step 11, put the second file next to
-   `compose.yaml`, and add it with `-f` to the first two commands in a drop-in.
+   `compose.yaml`, and add it with `-f` to the command in a drop-in.
 4. **Check** that the first run reached the repository:
    `docker compose --project-name personal-editor -f ... logs drafts-backup`.
 

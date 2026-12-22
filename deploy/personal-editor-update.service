@@ -10,8 +10,13 @@ WorkingDirectory=/opt/personal-site/editor
 Environment=EDITOR_IMAGE=ghcr.io/jfet97/andreasimonecostadotdev-release:editor
 Environment=EDITOR_BACKUP_IMAGE=ghcr.io/jfet97/andreasimonecostadotdev-release:editor-backup
 # one lock for the update units of the site and the editor: an image prune breaks a pull that runs at the same time
-ExecStart=/usr/bin/flock /run/lock/personal-site-images.lock /usr/bin/docker compose --project-name personal-editor --env-file /etc/personal-site/editor/runtime.env -f compose.yaml pull
-ExecStart=/usr/bin/flock /run/lock/personal-site-images.lock /usr/bin/docker compose --project-name personal-editor --env-file /etc/personal-site/editor/runtime.env -f compose.yaml up -d --no-build --wait --wait-timeout 75
-# the image it replaced: only the editor's own, and only without a tag
-ExecStart=/usr/bin/flock /run/lock/personal-site-images.lock /usr/bin/docker image prune --force --filter label=org.opencontainers.image.title=personal-editor
+# it also removes the image it replaced: only the editor's own, and only without a tag
+ExecStart=/usr/bin/flock /run/lock/personal-site-images.lock /usr/local/sbin/image-update compose --prune-title personal-editor -- --project-name personal-editor --env-file /etc/personal-site/editor/runtime.env -f compose.yaml
+# in memory: when the last good run ended, and what must not be tried every minute
+ExecStartPost=/usr/bin/touch /run/personal-editor-update/success
+RuntimeDirectory=personal-editor-update
+RuntimeDirectoryPreserve=yes
+# a run that finds nothing new leaves no line in the journal: this hides what systemd says about it, but no failure
+LogLevelMax=notice
+SyslogLevel=notice
 TimeoutStartSec=20min
