@@ -18,6 +18,8 @@ reader -> nginx of the site -> spool (in memory) -> collector -> GoatCounter <- 
 - [compose.analytics-site.yaml](compose.analytics-site.yaml) adds the log and the spool to the website.
 - [site-analytics.py](site-analytics.py) runs on the server. It installs all of this once, and then
   applies each site release together with the files above from the same release.
+- [image-update.py](image-update.py) asks the registry whether a tag moved, so that the server pulls only
+  a new release. The editor's update service and a site without statistics use it too.
 
 ## What the numbers mean
 
@@ -149,6 +151,10 @@ the lock of the update services, for example
    install -m 755 site-analytics.py /usr/local/sbin/site-analytics
    ```
 
+   The update services also need [image-update.py](image-update.py) of this repository. Read it too, and
+   install it as `/usr/local/sbin/image-update`, mode 755. `IMAGE_UPDATE` in the file of the next step can
+   name another place.
+
 2. Write `/etc/site-analytics.conf`, for root only. Each line is `NAME=value` without quotes, and every
    value also reaches Docker and the Compose files.
 
@@ -174,7 +180,7 @@ the lock of the update services, for example
 
 4. Let the timer use the tool. Put this in
    `/etc/systemd/system/personal-site-update.service.d/zz-analytics.conf`, and leave other drop-ins in
-   place. Both commands of the service become one, with the lock that the editor's update service also takes;
+   place. It replaces the command of the service, and takes the lock that the editor's update service also takes;
    the time limit leaves room for the first downloads and for a wait on that lock.
 
    ```ini
@@ -189,6 +195,7 @@ the lock of the update services, for example
    ```sh
    systemctl daemon-reload
    systemctl start personal-site-update.service
+   systemctl show personal-site-update.service -p Result,ExecMainExitTimestamp
    journalctl -u personal-site-update.service -n 30
    systemctl start personal-site-update.timer
    ```
@@ -204,18 +211,30 @@ the lock of the update services, for example
 
 ## Updates
 
-Every run of the timer pulls the release. The tool takes the analytics files out of that image, so
-the site and these files always belong to the same tested release, and no other credential is needed.
+Every run of the timer asks the registry for the digest of the release, and pulls it only when it is new.
+A pull writes to the disk even when nothing changed, and the question does not. The tool takes the analytics
+files out of the image, so the site and these files always belong to the same tested release, and no other
+credential is needed.
+
+A run that finds nothing new starts what does not run, and leaves no line in the journal. It touches
+`/run/personal-site-update/success`, so the time of that file is the time of the last good run. When the
+registry does not answer, the site stays as it is and the service fails until it answers.
+
+A new release goes through these steps:
 
 1. It checks everything before anything restarts: the Compose files, the nginx file inside the new
-   image, and the collector. A release that fails here changes nothing, and the service fails visibly.
+   image, and the collector. A release that fails here changes nothing, and the service fails at each run
+   until there is a better release. It downloads and checks the same release again every half hour only.
 2. It starts the collector and GoatCounter, waits until they are healthy, and then does the same with
    the website. What did not change is not restarted. The database, the token and what waits in the
    spool stay.
 3. If a container does not become healthy, the tool goes back to the last good release, which it keeps
-   on the server. The service fails once. Later runs only note in the log that they leave that release
-   alone, and the next release is tried as usual. `site-analytics update --retry`, under the lock as in
-   [Opt in](#opt-in), tries the same one again.
+   on the server. The service fails once, with exit status 3. Later runs only note in the log that they
+   leave that release alone, and the next release is tried as usual. `site-analytics update --retry`,
+   under the lock as in [Opt in](#opt-in), tries the same one again.
+
+When the containers of the current release do not start, the tool downloads its images once more, as a
+pull that was cut off can leave a damaged one. It does that every half hour at most.
 
 When only the statistics fail to start and their files did not change, the site is updated anyway, and the
 service fails at each run until they start again. A run that was killed is finished or undone by the next one.
@@ -228,7 +247,7 @@ release has one, and never replaces itself.
 
 **A GoatCounter version that changes the database waits for you.** The tool asks the new version about a
 copy of the data. When nothing needs a migration, it is applied like everything else. Otherwise
-the running version stays, the rest of the release is applied, and the log says so. Read the release
+the running version stays, the rest of the release is applied, and the log of that run says so. Read the release
 notes, then run this; it makes a backup first and returns to it if the new version does not start:
 
 ```sh

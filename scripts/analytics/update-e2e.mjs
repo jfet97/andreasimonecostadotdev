@@ -21,11 +21,14 @@ const image = process.argv[2];
 assert.ok(image, 'name the site image to test');
 const deploy = resolve(import.meta.dirname, '../../deploy');
 const script = join(deploy, 'site-analytics.py');
+const imageUpdate = join(deploy, 'image-update.py');
 const run = `site-update-e2e-${randomBytes(3).toString('hex')}`;
 const dir = realpathSync(mkdtempSync(join(tmpdir(), `${run}-`)));
 const elevate = process.platform === 'linux' && process.getuid() !== 0;
 
 const siteDir = join(dir, 'site');
+const editorDir = join(dir, 'editor');
+const notes = join(dir, 'notes');
 const stateDir = join(dir, 'state');
 const toolTmp = join(dir, 'tmp');
 const context = join(dir, 'context');
@@ -123,6 +126,8 @@ function tool(status, ...args) {
 }
 const ok = (...args) => tool(0, ...args);
 const fails = (...args) => tool(1, ...args);
+/** The release did not start, which has its own exit status. */
+const rejects = (...args) => tool(3, ...args);
 
 /** Runs "setup" at a terminal and returns all that the terminal showed. */
 function setup(status, address) {
@@ -304,8 +309,16 @@ const edit = (text, from, to) => {
 };
 const add = (text, after, added) => edit(text, after, (match) => `${match}${added}`);
 
+/** What the registry sent for a pull since the start; the question for a digest sends nothing. */
+const downloads = () => {
+  const { stdout, stderr } = spawnSync('docker', ['logs', `${run}-registry`], { encoding: 'utf8' });
+  const found = `${stdout}${stderr}`.split('\n').filter((line) => /"?(GET|HEAD) \/v2\/\S+\/(manifests|blobs)\//.test(line));
+  assert.ok(found.length, 'the log of the registry has its requests');
+  return found.filter((line) => /GET \/v2\//.test(line)).length;
+};
+
 /** An image FROM the site image with its own page and bundle, known to the registry only, as after a release. */
-function build(name, files) {
+function build(name, files, label = '') {
   rmSync(context, { recursive: true, force: true });
   mkdirSync(join(context, 'bundle'), { recursive: true });
   const mark = `<!-- ${run} ${name} -->`;
@@ -316,6 +329,7 @@ function build(name, files) {
     'COPY index.html /usr/share/nginx/html/index.html',
     ...(files ? ['COPY bundle/ /usr/share/site-analytics/']
       : ['USER root', 'RUN rm -r /usr/share/site-analytics', 'USER 101:101']),
+    ...(label ? [`LABEL org.opencontainers.image.title=${label}`] : []),
   ].join('\n'));
   const tag = `${repository}:${name}`;
   docker('build', '--provenance=false', '-q', '-t', tag, context);
@@ -340,8 +354,8 @@ async function buildStuckGoatcounter(from) {
   return `${repository}@${found.headers.get('docker-content-digest')}`;
 }
 
-/** Moves the release tag, through the registry's API. */
-async function publish({ name }) {
+/** Moves the release tag, or another one, through the registry's API. */
+async function publish({ name }, tag = 'latest') {
   const manifests = `http://${registry}/v2/${run}/manifests`;
   const accept = ['oci.image.index.v1', 'oci.image.manifest.v1', 'docker.distribution.manifest.v2']
     .map((type) => `application/vnd.${type}+json`).join(', ');
@@ -349,7 +363,7 @@ async function publish({ name }) {
   assert.equal(found.status, 200);
   const headers = { 'Content-Type': found.headers.get('content-type') };
   const body = Buffer.from(await found.arrayBuffer());
-  assert.equal((await fetch(`${manifests}/latest`, { method: 'PUT', headers, body })).status, 201);
+  assert.equal((await fetch(`${manifests}/${tag}`, { method: 'PUT', headers, body })).status, 201);
 }
 
 async function registryAnswers() {
@@ -361,7 +375,7 @@ async function registryAnswers() {
 }
 
 function prepare() {
-  for (const folder of [siteDir, toolTmp]) mkdirSync(folder);
+  for (const folder of [siteDir, editorDir, notes, toolTmp]) mkdirSync(folder);
   // what the site image holds
   const base = join(dir, 'base');
   const source = docker('create', '--network', 'none', image).trim();
@@ -402,22 +416,72 @@ ANALYTICS_STATE_DIR=${stateDir}
 ANALYTICS_PORT=${analyticsPort}
 ANALYTICS_VOLUMES=${run}
 ANALYTICS_INTERVAL_SECONDS=1
+IMAGE_UPDATE=${imageUpdate}
 `);
   return bundle;
 }
 
 /**
- * The commands of the update service that a server runs before it opts in, with the host overlay. They run
- * without the flock prefix of the unit, as nothing else in the test removes images.
+ * Runs the command of an update service with other options, and returns what it said. It runs without the flock
+ * prefix of the unit, as nothing else in the test removes images.
  */
-function plainUpdate() {
-  const unit = readFileSync(join(deploy, 'personal-site-update.service'), 'utf8');
-  const commands = [...unit.matchAll(/^ExecStart=\/usr\/bin\/flock \S+ \/usr\/bin\/docker (compose .+)$/gm)].map(([, line]) => line
-    .replace('--project-name personal-site', `--project-name ${project.site}`)
-    .replace('-f compose.yaml', '-f compose.yaml -f host.yaml').split(' '));
-  assert.equal(commands.length, 2);
-  const env = { ...process.env, SITE_HOST: 'site.test', SITE_IMAGE: `${repository}:latest` };
-  for (const args of commands) execFileSync('docker', args, { cwd: siteDir, env, stdio: 'pipe', timeout: 180_000 });
+function runUnit(name, cwd, variables, changes) {
+  const unit = readFileSync(join(deploy, name), 'utf8');
+  const commands = [...unit.matchAll(/^ExecStart=\/usr\/bin\/flock \S+ \/usr\/local\/sbin\/image-update (.+)$/gm)];
+  assert.equal(commands.length, 1);
+  let [[, line]] = commands;
+  for (const [from, to] of changes) {
+    assert.ok(line.includes(from), `${name} has ${from}`);
+    line = line.replace(from, to);
+  }
+  const result = spawnSync('python3', [imageUpdate, ...line.split(' ')],
+    { cwd, env: { ...process.env, ...variables }, encoding: 'utf8', timeout: 180_000 });
+  assert.equal(result.status, 0, `${result.stdout}${result.stderr}`);
+  return `${result.stdout}${result.stderr}`;
+}
+
+/** The update service that a server runs before it opts in, with the host overlay. */
+const plainUpdate = () => runUnit(
+  'personal-site-update.service', siteDir, { SITE_HOST: 'site.test', SITE_IMAGE: `${repository}:latest` },
+  [['--project-name personal-site', `--project-name ${project.site}`], ['-f compose.yaml', '-f compose.yaml -f host.yaml']]);
+
+/** The update service of the editor, with two small services in place of the real ones. */
+async function editorUpdates() {
+  const name = `${run}-editor`;
+  const services = [['editor', 'EDITOR_IMAGE'], ['drafts-backup', 'EDITOR_BACKUP_IMAGE']]
+    .map(([service, variable]) => `  ${service}:\n    image: \${${variable}}\n    network_mode: none\n`);
+  writeFileSync(join(editorDir, 'compose.yaml'), `services:\n${services.join('')}`);
+  writeFileSync(join(editorDir, 'runtime.env'), '');
+  const images = { EDITOR_IMAGE: `${repository}:editor`, EDITOR_BACKUP_IMAGE: `${repository}:editor-backup` };
+  const update = () => runUnit('personal-editor-update.service', editorDir, images, [
+    ['--prune-title personal-editor', `--prune-title ${name}`],
+    ['--project-name personal-editor', `--project-name ${name}`],
+    ['/etc/personal-site/editor/runtime.env', 'runtime.env'],
+  ]);
+  const [one, two, backup] = ['editor-one', 'editor-two', 'backup-one'].map((tag) => build(tag, undefined, name));
+  await publish(one, 'editor');
+  await publish(backup, 'editor-backup');
+  assert.match(update(), /pulling/);
+  assert.equal(service(name, 'editor').Image, one.id);
+
+  const [created, sent, ids] = [events().length, downloads(), containers(name).map(({ Id }) => Id).sort()];
+  assert.equal(update(), '');
+  await sleep(1000);
+  assert.deepEqual([events().length, downloads()], [created, sent], 'an unchanged update creates and downloads nothing');
+  docker('stop', '-t', '1', service(name, 'editor').Id);
+  assert.match(update(), /Started/);
+  assert.ok(service(name, 'editor').State.Running);
+  assert.deepEqual(containers(name).map(({ Id }) => Id).sort(), ids);
+  console.log('ok: an unchanged update of the editor only starts what stopped');
+
+  const other = service(name, 'drafts-backup').Id;
+  await publish(two, 'editor');
+  update();
+  assert.equal(service(name, 'editor').Image, two.id);
+  assert.equal(service(name, 'drafts-backup').Id, other);
+  assert.notEqual(spawnSync('docker', ['image', 'inspect', one.id]).status, 0, 'the replaced image is gone');
+  docker('rm', '-f', '-v', ...containers(name).map(({ Id }) => Id));
+  console.log('ok: a new editor replaces the editor only, and its old image goes away');
 }
 
 async function main(bundle) {
@@ -454,9 +518,13 @@ async function main(bundle) {
   await publish(before);
   plainUpdate();
   await siteOnly(before);
+  const alone = running();
+  assert.equal(plainUpdate(), '', 'an unchanged update of the site alone says nothing');
+  assert.deepEqual(running(), alone);
   assert.deepEqual(containers(project.analytics), []);
   assert.deepEqual(list('volume', 'ls', '-q', '--filter', `name=${run}`), []);
   console.log('ok: without opt-in the site runs alone and the bundle is not served');
+  await editorUpdates();
 
   // 2. first opt-in, with a release that pins the older GoatCounter
   const first = build('first', firstFiles);
@@ -484,7 +552,7 @@ async function main(bundle) {
 
   const never = build('first-broken', crashing(firstFiles));
   await publish(never);
-  fails('update');
+  rejects('update');
   assert.equal(state().rejected, never.id);
   assert.equal(state().current?.bundle ?? null, null);
   assert.deepEqual(containers(project.analytics).filter((container) => container.State.Running), []);
@@ -510,9 +578,15 @@ async function main(bundle) {
 
   // 3. nothing new
   let still = unchanged();
-  ok('update');
+  const [madeBefore, sentBefore] = [events().length, downloads()];
+  assert.equal(ok('update'), '');
+  await sleep(1000);
+  assert.deepEqual([events().length, downloads()], [madeBefore, sentBefore], 'no helper container and no pull');
   assert.deepEqual(unchanged(), still);
-  console.log('ok: an unchanged update recreates nothing and writes no state');
+  docker('stop', collector().Id);
+  assert.match(ok('update'), /Started/);
+  await counting(first);
+  console.log('ok: an unchanged update pulls, creates, writes and says nothing, and starts what stopped');
 
   // an upgrade that changes the database and then fails
   const stuckGoatcounter = await buildStuckGoatcounter(newGoatcounter);
@@ -666,19 +740,40 @@ async function main(bundle) {
   await counting(older);
   console.log(`ok: ${refused.length} releases are refused before any restart`);
 
+  // the service has a folder for what it must not repeat every minute
+  toolEnv.RUNTIME_DIRECTORY = notes;
+  fails('update');
+  const sentOnce = downloads();
+  docker('stop', collector().Id);
+  assert.match(fails('update'), /lacks statistics files|half hour/);
+  assert.equal(downloads(), sentOnce, 'a refused release is not pulled every minute');
+  await counting(older);
+  await publish(older);
+  ok('update');
+  await publish(fourth);
+  ok('update');
+  await counting(fourth);
+  await publish(older);
+  ok('update');
+  await counting(older);
+  delete toolEnv.RUNTIME_DIRECTORY;
+  console.log('ok: a refused release waits for its next try, and a new release does not');
+
   // 7. a fault that only shows when the collector runs
   const faulty = build('faulty', crashing(olderFiles));
   await publish(faulty);
   docker('stop', collector().Id);
   await visit(english);
   await visit(italian);
-  fails('update');
+  rejects('update');
   assert.equal(state().rejected, faulty.id);
   await counting(older);
   await counted('a release that fails at run time is rolled back, and waiting page loads are kept', true);
   still = unchanged();
-  assert.match(ok('update'), /reject|fail|retry|skip/i);
+  const sent = downloads();
+  assert.match(ok('update'), /^site-analytics: .*rejected.*\n$/);
   assert.deepEqual(unchanged(), still);
+  assert.equal(downloads(), sent, 'a rejected release is not pulled again');
   console.log('ok: the next update does not try the failed release again');
 
   // 8. without the registry
@@ -695,7 +790,11 @@ async function main(bundle) {
   fails('update');
   assert.deepEqual(unchanged(), still);
   await serves(fourth);
-  console.log('ok: rollback needs no registry, and an update without it changes nothing');
+  docker('stop', collector().Id);
+  fails('update');
+  await counting(fourth);
+  still = unchanged();
+  console.log('ok: rollback needs no registry, and an update without it only starts what stopped');
 
   docker('start', `${run}-registry`);
   await registryAnswers();

@@ -19,6 +19,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 from pathlib import Path
 
 BUNDLE = (
@@ -28,6 +29,10 @@ BUNDLE = (
 UP = ("up", "-d", "--no-build", "--pull", "never", "--wait", "--wait-timeout", "75")
 PIPE = subprocess.PIPE
 DEVNULL = subprocess.DEVNULL
+# a release that was refused, and a repair, download again: a service tries that at most this often
+PAUSE = 30 * 60
+# what Compose says about a container that it did not leave as it was
+ACTED = re.compile(r"\b(Created|Recreated|Started|Restarted)\b")
 
 # the database, as paths in the GoatCounter containers
 DATA = "goatcounter-data"
@@ -58,6 +63,16 @@ DOCKER_ENV = {"PATH", "HOME", "DOCKER_CONFIG", "DOCKER_CONTEXT", "DOCKER_HOST", 
 
 class Fail(Exception):
     """A problem that one line explains."""
+    status = 1
+
+
+class PullFail(Fail):
+    """A download failed, which says nothing about the release."""
+
+
+class Rejected(Fail):
+    """A release did not start and is left alone from now on, so only this run fails: monitoring can tell it apart."""
+    status = 3
 
 
 def read_config(path):
@@ -171,6 +186,9 @@ class Server:
         self.token = Path(values.get("ANALYTICS_TOKEN_FILE") or self.home / "collector-token").absolute()
         self.volumes = self.env.get("ANALYTICS_VOLUMES") or "personal-site-analytics"
         self.port = self.env.get("ANALYTICS_PORT") or "8085"
+        # a folder in memory that the service gives; a run by hand has none, and then nothing waits
+        self.notes = Path(os.environ["RUNTIME_DIRECTORY"]) if os.environ.get("RUNTIME_DIRECTORY") else None
+        self.image_update = values.get("IMAGE_UPDATE") or "/usr/local/sbin/image-update"
 
     # state
 
@@ -212,10 +230,15 @@ class Server:
 
     # Docker
 
-    def docker(self, *args, env=None, check=True, what=None, **options):
+    def docker(self, *args, env=None, check=True, what=None, quiet=False, **options):
+        if quiet:
+            options.update(stdout=DEVNULL, stderr=PIPE, text=True)
         result = subprocess.run(["docker", *args], env=self.env if env is None else env, **options)
+        if quiet and (result.returncode or ACTED.search(result.stderr)):
+            sys.stderr.write(result.stderr)
         if check and result.returncode:
-            raise Fail(f"{what or 'docker ' + args[0]} failed")
+            reason = result.stderr.strip().rpartition("\n")[2].strip() if quiet else ""
+            raise Fail(f"{what or 'docker ' + args[0]} failed" + (f": {reason}" if reason else ""))
         return result
 
     def text(self, *args):
@@ -232,7 +255,11 @@ class Server:
 
     def fetch_image(self, image):
         if not self.have_image(image):
-            self.docker("pull", "--quiet", image, stdout=DEVNULL)
+            self.pull(image)
+
+    def pull(self, image):
+        if self.docker("pull", "--quiet", image, check=False, stdout=DEVNULL).returncode:
+            raise PullFail(f"docker pull of {image} failed")
 
     def environment(self, release):
         """The environment of the Compose calls for a release, or for the host's own files when there is none."""
@@ -507,16 +534,16 @@ class Server:
 
     # applying
 
-    def up_stats(self, release, *services):
+    def up_stats(self, release, *services, quiet=False):
         if not self.token.is_file():
             raise Fail(f"{self.token} is missing")
         self.check_stats(release)
-        self.stats(release, *UP, *services)
+        self.stats(release, *UP, *services, quiet=quiet)
 
-    def up_site(self, release):
+    def up_site(self, release, quiet=False):
         if release["bundle"]:
             self.check_site(release)
-        self.site(release, *UP, "website")
+        self.site(release, *UP, "website", quiet=quiet)
 
     def stop_stats(self):
         # by label, so that this works without any Compose file
@@ -524,12 +551,12 @@ class Server:
         if running:
             self.docker("stop", *running.split(), stdout=DEVNULL)
 
-    def put(self, release):
+    def put(self, release, quiet=False):
         """Applies a release that ran before, as far as that goes, and returns what failed."""
         if release and release["bundle"]:
-            steps = [lambda: self.up_stats(release), lambda: self.up_site(release)]
+            steps = [lambda: self.up_stats(release, quiet=quiet), lambda: self.up_site(release, quiet=quiet)]
         elif release:
-            steps = [lambda: self.up_site(release), self.stop_stats]
+            steps = [lambda: self.up_site(release, quiet=quiet), self.stop_stats]
         else:
             steps = [self.stop_stats]
         failed = []
@@ -569,7 +596,7 @@ class Server:
             state["rejected"] = release["image"]
             self.save(state)
             back = f"going back failed too: {failed[0]}" if failed else "went back to the last good release"
-            raise Fail(f"{error}; {back}; update --retry tries the release again") from None
+            raise Rejected(f"{error}; {back}; update --retry tries the release again") from None
         if old != release:
             state["previous"] = old
         state.update(current=release, held=held)
@@ -592,8 +619,78 @@ class Server:
 
     # commands
 
+    def published(self):
+        """The digest that the registry has for the release now. Asking writes nothing, a pull always does."""
+        try:
+            # the tool gives up earlier by itself
+            found = subprocess.run(
+                [sys.executable, self.image_update, "digest", self.image],
+                env=self.env, stdout=PIPE, stderr=PIPE, text=True, timeout=45)
+        except subprocess.TimeoutExpired:
+            raise Fail(f"no answer about {self.image}") from None
+        digest = found.stdout.strip()
+        if found.returncode or not re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
+            raise Fail(found.stderr.strip().rpartition("\n")[2] or f"no digest for {self.image}")
+        return digest
+
+    def is_published(self, image, digest):
+        """Whether an image of this server is the one that the registry has under a digest."""
+        # not by its ID, which is another digest in Docker's classic image store
+        found = image and self.docker(
+            "image", "inspect", "--format", "{{json .RepoDigests}}", image,
+            check=False, stdout=PIPE, stderr=DEVNULL, text=True)
+        if not found or found.returncode:
+            return False
+        return digest in {name.rpartition("@")[2] for name in json.loads(found.stdout) or []}
+
+    def service_images(self, release):
+        return [service["image"] for service in self.check_stats(release)["services"].values()]
+
+    def is_complete(self, release):
+        """Whether everything of a release is still here, so that it can start without a download."""
+        if not release["bundle"] or not self.intact(release["bundle"]):
+            return False
+        return all(map(self.have_image, [self.tag_of(release["image"]), *self.service_images(release)]))
+
+    def note(self, name):
+        """What a service wrote down less than PAUSE seconds ago."""
+        try:
+            note = json.loads((self.notes / name).read_text()) if self.notes else None
+        except (FileNotFoundError, ValueError):
+            return None
+        # this clock ignores corrections of the time, and starts again with the files of /run
+        return note if note and time.monotonic() - note["at"] < PAUSE else None
+
+    def write_note(self, name, **values):
+        if self.notes:
+            (self.notes / name).write_text(json.dumps({"at": time.monotonic(), **values}))
+
+    def keep(self, release):
+        """Starts what does not run, without a word when there is nothing to do."""
+        failed = self.put(release, quiet=True)
+        if failed and not self.note("repair"):
+            # a pull that was cut off, for example by a power loss, can leave a damaged image
+            print(f"site-analytics: {failed[0]}; downloading the images again")
+            self.write_note("repair")
+            for image in (self.image, *self.service_images(release)):
+                self.pull(image)
+            self.tag(release["image"])
+            failed = self.put(release)
+        if failed:
+            raise Fail("; ".join(failed))
+
+    def leave(self, state, *problems):
+        """Runs on with the current release, without a download."""
+        failed = self.put(state["current"], quiet=True) if state["current"] else []
+        if problems or failed:
+            raise Fail("; ".join([*problems, *failed]))
+
+    def leave_rejected(self, state):
+        print("site-analytics: the published release was rejected before; update --retry tries it again")
+        self.leave(state)
+
     def pull_release(self):
-        self.docker("pull", "--quiet", self.image, stdout=DEVNULL)
+        self.pull(self.image)
         return self.text("image", "inspect", "--format", "{{.Id}}", self.image)
 
     def setup(self, email):
@@ -630,21 +727,8 @@ class Server:
         unfinished.unlink()
         print("site-analytics: set up; the next update starts it")
 
-    def update(self, retry):
-        if (self.home / "setup-unfinished").exists():
-            raise Fail("setup did not finish: run it again")
-        state = self.load()
-        image = self.pull_release()
-        if retry:
-            state["rejected"] = None
-        if image == state["rejected"]:
-            print("site-analytics: the published release was rejected before; update --retry tries it again")
-            failed = self.put(state["current"]) if state["current"] else []
-            if failed:
-                raise Fail(failed[0])
-            return
-        if not self.token.is_file():
-            raise Fail(f"{self.token} is missing: run setup first")
+    def prepare(self, state, image):
+        """Checks a release that was pulled, and says what to run and which GoatCounter waits."""
         bundle = self.extract(image)
         wanted = self.validate(image, bundle)
         release = {"image": image, "bundle": bundle, "goatcounter": None}
@@ -652,6 +736,43 @@ class Server:
         self.fetch_image(release["goatcounter"])
         # once more with the image that will run: a file can render differently when it is set
         self.check_stats(release)
+        return release, held
+
+    def update(self, retry):
+        if (self.home / "setup-unfinished").exists():
+            raise Fail("setup did not finish: run it again")
+        state = self.load()
+        digest = None
+        if retry:
+            state["rejected"] = None
+        else:
+            try:
+                digest = self.published()
+            except Fail as error:
+                return self.leave(state, str(error))
+            if self.is_published(state["rejected"], digest):
+                return self.leave_rejected(state)
+            current = state["current"]
+            # nearly every run ends here
+            if current and self.is_published(current["image"], digest) and self.is_complete(current):
+                return self.keep(current)
+            refused = self.note("refused")
+            if refused and refused["digest"] == digest:
+                return self.leave(state, f"{refused['reason']}; the same release gets another try every half hour")
+        image = self.pull_release()
+        # the server no longer had the rejected release, or it came back since the question
+        if image == state["rejected"]:
+            return self.leave_rejected(state)
+        if not self.token.is_file():
+            raise Fail(f"{self.token} is missing: run setup first")
+        try:
+            release, held = self.prepare(state, image)
+        except PullFail:
+            raise
+        except Fail as error:
+            if digest and self.is_published(image, digest):
+                self.write_note("refused", digest=digest, reason=str(error))
+            raise
         self.tag(image)
         if not state["current"]:
             # recorded before the switch, so that a killed run still knows what to go back to
@@ -894,4 +1015,5 @@ if __name__ == "__main__":
         detail = str(error) if known else f"unexpected {type(error).__name__}: {error}"
         if isinstance(error, KeyboardInterrupt):
             detail = "interrupted"
-        sys.exit("site-analytics: " + " ".join(detail.split()))
+        print("site-analytics: " + " ".join(detail.split()), file=sys.stderr)
+        sys.exit(getattr(error, "status", 1))
