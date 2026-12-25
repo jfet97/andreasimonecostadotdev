@@ -740,7 +740,7 @@ async function route() {
     else if (edit) await editFromSite(edit[1], view);
     else await showList(view);
   } catch (error) {
-    if (state.view === view) report(error, { label: 'Back to drafts', run: () => { location.hash = '#/'; } });
+    if (state.view === view) report(error, { label: 'Back to articles', run: () => { location.hash = '#/'; } });
   }
 }
 window.addEventListener('hashchange', route);

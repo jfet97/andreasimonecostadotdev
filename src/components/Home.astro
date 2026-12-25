@@ -11,6 +11,7 @@ const labels = copy[lang];
 const published = posts.filter(isPublished);
 const [featured, ...remaining] = published;
 const series = termsFor(published, 'series');
+const subject = featured?.data.series[0] ?? featured?.data.categories[0];
 ---
 <section class="home-hero" aria-labelledby="home-title">
   <div>
@@ -28,7 +29,7 @@ const series = termsFor(published, 'series');
     <article class:list={['featured', { 'featured-with-cover': featured.data.featuredImage }]}>
       <div class="featured-copy">
         <p class="meta featured-meta">
-          <span>{featured.data.series[0] ?? featured.data.categories[0]}</span>
+          {subject && <span>{subject}</span>}
           <time datetime={featured.data.date.toISOString()}>{formatDate(featured.data.date, lang)}</time>
           <span>{readMinutes(featured)} {labels.readingTime}</span>
         </p>

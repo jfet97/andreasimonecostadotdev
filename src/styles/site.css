@@ -199,7 +199,7 @@ img { max-width: 100%; height: auto; }
 .series-section, .related-section { margin-top: clamp(2.5rem, 6vw, 4.8rem); }
 .term-list {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 16rem), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
   gap: 0 2rem;
   list-style: none;
   padding: 0;
@@ -404,6 +404,10 @@ img { max-width: 100%; height: auto; }
 .article-discussion h2 { margin-top: 0; }
 .article-discussion > a { display: inline-block; margin-top: .5rem; padding-block: .25rem; font-size: .85rem; }
 .info-content { max-width: 45rem; }
+/* forced colors drop the fills that set these apart */
+@media (forced-colors: active) {
+  .featured, .callout, .tag-list a { border: 1px solid; }
+}
 
 .site-footer {
   border-top: 1px solid var(--rule);

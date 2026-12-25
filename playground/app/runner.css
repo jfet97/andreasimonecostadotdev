@@ -98,7 +98,7 @@ button:disabled {
 
 button.link {
   min-width: 0;
-  min-height: 1.5rem;
+  min-height: 24px;
   padding: 0;
   border: 0;
   background: none;
@@ -199,7 +199,8 @@ button.link {
 
 /* touch screens: larger targets, and 16px text so iOS does not zoom on focus */
 @media (pointer: coarse) {
-  button {
+  button,
+  button.link {
     min-height: 44px;
   }
 
