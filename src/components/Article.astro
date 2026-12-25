@@ -26,8 +26,8 @@ const relatedId = series ? `${lang === 'it' ? 'vedi-anche-in' : 'see-also-in'}-$
   <div class="article-page">
     <header class="article-heading">
       <div class="article-links">
-        <a href={localPath(lang, '/posts/')}><span aria-hidden="true">←</span> {labels.back}</a>
-        {alternate && <a href={alternate} lang={other} hreflang={other}>{languageName[other]} <span aria-hidden="true">↗</span></a>}
+        <a href={localPath(lang, '/posts/')}><span aria-hidden="true">←</span> {labels.writing}</a>
+        {alternate && <a href={alternate} lang={other} hreflang={other}>{languageName[other]}</a>}
       </div>
       <h1>{data.title}</h1>
       {data.description && <p class="article-deck">{data.description}</p>}

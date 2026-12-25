@@ -30,17 +30,16 @@ const STRINGS = {
     editorLabel: 'OCaml code',
     editorHint: 'Ctrl+Enter or Cmd+Enter runs the code. Tab indents; press Esc, then Tab, to leave the editor.',
     outputLabel: 'Output',
-    idle: 'Press Run to evaluate the code in your browser.',
-    loading: 'Loading the OCaml toplevel...',
+    loading: 'Loading OCaml...',
     running: 'Running...',
     done: (ms) => `Done in ${ms} ms.`,
     raised: 'Stopped by an uncaught exception.',
     compileError: 'The code does not compile.',
-    timeout: (s) => `Stopped after ${s} s: time limit exceeded. The toplevel restarts on the next run.`,
-    outputLimit: 'Stopped: too much output. The toplevel restarts on the next run.',
-    stopped: 'Stopped. The toplevel restarts on the next run.',
-    crash: (msg) => `The toplevel stopped unexpectedly (${msg}).`,
-    bootFailed: (msg) => `The OCaml toplevel could not start: ${msg}`,
+    timeout: (s) => `Stopped after ${s} s: time limit exceeded.`,
+    outputLimit: 'Stopped: too much output.',
+    stopped: 'Stopped.',
+    crash: (msg) => `OCaml stopped unexpectedly (${msg}).`,
+    bootFailed: (msg) => `OCaml could not start: ${msg}`,
     sameOrigin: 'This playground is disabled: it must be served from its own origin, not from the site that embeds it.',
     badSource: 'The code in the link could not be read, so the default example is shown.',
     truncated: '[output truncated]',
@@ -54,17 +53,16 @@ const STRINGS = {
     editorLabel: 'Codice OCaml',
     editorHint: "Ctrl+Invio o Cmd+Invio esegue il codice. Tab indenta; premi Esc e poi Tab per uscire dall'editor.",
     outputLabel: 'Output',
-    idle: 'Premi Esegui per valutare il codice nel tuo browser.',
-    loading: 'Caricamento del toplevel OCaml...',
+    loading: 'Caricamento di OCaml...',
     running: 'Esecuzione...',
     done: (ms) => `Completato in ${ms} ms.`,
     raised: "Interrotto da un'eccezione non catturata.",
     compileError: 'Il codice non compila.',
-    timeout: (s) => `Interrotto dopo ${s} s: tempo limite superato. Il toplevel riparte alla prossima esecuzione.`,
-    outputLimit: 'Interrotto: troppo output. Il toplevel riparte alla prossima esecuzione.',
-    stopped: 'Interrotto. Il toplevel riparte alla prossima esecuzione.',
-    crash: (msg) => `Il toplevel si è fermato inaspettatamente (${msg}).`,
-    bootFailed: (msg) => `Impossibile avviare il toplevel OCaml: ${msg}`,
+    timeout: (s) => `Interrotto dopo ${s} s: tempo limite superato.`,
+    outputLimit: 'Interrotto: troppo output.',
+    stopped: 'Interrotto.',
+    crash: (msg) => `OCaml si è fermato inaspettatamente (${msg}).`,
+    bootFailed: (msg) => `Impossibile avviare OCaml: ${msg}`,
     sameOrigin: "Playground disattivato: deve essere servito da un'origine dedicata, non dal sito che lo incorpora.",
     badSource: "Il codice nel link non è leggibile, quindi viene mostrato l'esempio predefinito.",
     truncated: '[output troncato]',
@@ -272,7 +270,7 @@ function reset() {
   if (running) toplevel.stop();
   setSource(initialSource);
   clearOutput();
-  setStatus(t.idle);
+  setStatus('');
 }
 
 function onEditorKeydown(event) {
@@ -306,7 +304,7 @@ function onParentMessage(event) {
     initialSource = data.source;
     setSource(initialSource);
     clearOutput();
-    setStatus(t.idle);
+    setStatus('');
   }
 }
 
@@ -317,7 +315,7 @@ function init() {
   resetButton.textContent = t.reset;
   applyTheme(params.get('theme'));
 
-  let message = t.idle;
+  let message = '';
   const encoded = params.get('code');
   if (encoded !== null) {
     try {

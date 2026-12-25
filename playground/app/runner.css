@@ -1,13 +1,14 @@
 :root {
   color-scheme: light dark;
-  --bg: light-dark(#ffffff, #16181d);
-  --surface: light-dark(#f5f6f8, #1e2128);
-  --border: light-dark(#cfd4dc, #3a404c);
-  --text: light-dark(#1c1f24, #e6e8ec);
-  --muted: light-dark(#575e6b, #a6adba);
-  --accent: light-dark(#b54708, #f5a25d);
-  --accent-text: light-dark(#ffffff, #1c1f24);
-  --focus: light-dark(#1f5fd1, #8ab8ff);
+  /* the palette of the site that embeds it */
+  --bg: light-dark(#f8f6f1, #17181a);
+  --surface: light-dark(#efebe2, #232427);
+  --border: light-dark(#8f8a7e, #75757b);
+  --text: light-dark(#23241f, #f3efe7);
+  --muted: light-dark(#5e5e56, #b9b8af);
+  --accent: light-dark(#533fa1, #c9b8ff);
+  --accent-text: light-dark(#ffffff, #21183f);
+  --focus: light-dark(#513ba2, #c9b8ff);
   --out-stdout: var(--text);
   --out-answer: light-dark(#1d5a85, #8cc4f0);
   --out-stderr: light-dark(#9c2a0f, #ff9a85);
@@ -97,7 +98,7 @@ button:disabled {
 
 button.link {
   min-width: 0;
-  min-height: 0;
+  min-height: 1.5rem;
   padding: 0;
   border: 0;
   background: none;
@@ -138,8 +139,9 @@ button.link {
   font-size: 0.85rem;
 }
 
-.status:empty {
-  display: none;
+/* an empty status keeps its line, so a message does not move the output */
+.status {
+  min-height: 1.45em;
 }
 
 .output-block {

@@ -443,7 +443,7 @@ function showStatus(status) {
   const checks = (status.checks ?? []).map((run) => {
     const item = document.createElement('li');
     const outcome = run.status === 'completed' ? run.conclusion ?? 'done' : run.status.replace('_', ' ');
-    item.className = run.conclusion === 'success' ? 'passed' : run.status === 'completed' && !['neutral', 'skipped', 'success'].includes(run.conclusion ?? '') ? 'failed' : '';
+    item.className = run.status === 'completed' && !['neutral', 'skipped', 'success'].includes(run.conclusion ?? '') ? 'failed' : '';
     const link = Object.assign(document.createElement('a'), { href: run.url, textContent: run.name, rel: 'noreferrer', target: '_blank' });
     item.append(link, `: ${outcome}`);
     return item;
@@ -529,6 +529,7 @@ const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', tim
 // article dates are calendar days, as the site shows them
 const dayFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeZone: 'UTC' });
 const languageNames = { en: 'English', it: 'Italiano' };
+const publishedLimit = 12;
 
 const submitted = (/** @type {DraftSummary} */ { submission }) => submission?.state === 'open' && Boolean(submission.pr);
 
@@ -586,6 +587,8 @@ async function showPublished(view, drafts) {
   status.className = '';
   status.textContent = 'Loading the published articles...';
   retry.hidden = true;
+  const more = element('published-more');
+  more.hidden = true;
   element('published').replaceChildren();
   try {
     const { posts } = /** @type {{ posts: { title: string, date: string, lang: 'en' | 'it', url: string, source?: string, editable: boolean }[] }} */ (await api('/api/published'));
@@ -595,7 +598,7 @@ async function showPublished(view, drafts) {
       ? `${posts.length} on the site: ${count('en')} English, ${count('it')} Italiano.`
       : 'The site has no published articles yet.';
     const listed = new Set();
-    element('published').replaceChildren(...posts.map((post) => {
+    const items = posts.map((post) => {
       const copies = (drafts ?? []).filter((draft) => ofPublished(draft) && draft.path === `content/posts/${post.source}` && draft.lang === post.lang);
       for (const { id } of copies) listed.add(id);
       const item = document.createElement('li');
@@ -612,7 +615,17 @@ async function showPublished(view, drafts) {
       else if (post.source) item.append(Object.assign(document.createElement('span'), { className: 'not-editable', textContent: 'MDX: edit it on GitHub' }));
       item.append(...copies.filter((draft) => draft.changed !== false || submitted(draft)).map((draft) => copyLine(draft, post.title)));
       return item;
-    }));
+    });
+    // a long list starts short, but a row with a private copy always shows: no other list has that copy
+    const rest = items.slice(publishedLimit).filter((item) => !item.querySelector('.private-copy'));
+    for (const item of rest) item.hidden = true;
+    more.hidden = !rest.length;
+    more.onclick = () => {
+      for (const item of rest) item.hidden = false;
+      more.hidden = true;
+      rest[0].querySelector('a')?.focus();
+    };
+    element('published').replaceChildren(...items);
     if (drafts?.some(ofPublished)) showDrafts(drafts.filter(({ id }) => !listed.has(id)));
   } catch (error) {
     if (state.view !== view) return;

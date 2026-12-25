@@ -1,8 +1,8 @@
 ---
 import PostList from './PostList.astro';
 import ResponsiveImage from './ResponsiveImage.astro';
-import SeriesList from './SeriesList.astro';
-import { isPublished, postPath, readMinutes, type Post } from '../lib/content';
+import TermList from './TermList.astro';
+import { isPublished, postPath, readMinutes, termsFor, type Post } from '../lib/content';
 import { author, copy, formatDate, localPath, type Language } from '../lib/site';
 
 interface Props { posts: Post[]; lang: Language }
@@ -10,12 +10,13 @@ const { posts, lang } = Astro.props;
 const labels = copy[lang];
 const published = posts.filter(isPublished);
 const [featured, ...remaining] = published;
+const series = termsFor(published, 'series');
 ---
 <section class="home-hero" aria-labelledby="home-title">
   <div>
     <h1 id="home-title">Andrea Simone<br /> Costa<span>.</span></h1>
     <p>{labels.introduction}</p>
-    <a class="action-link" href={localPath(lang, '/posts/')}>{labels.all} <span aria-hidden="true">↗</span></a>
+    <a class="action-link" href={localPath(lang, '/posts/')}>{labels.all}</a>
   </div>
   <div class="portrait">
     <ResponsiveImage src="/images/avatar.jpg" alt={author} widths={[96, 180, 300, 450, 600]} sizes="(max-width: 38rem) 15vw, (max-width: 71rem) 26vw, 18rem" priority />
@@ -23,24 +24,30 @@ const [featured, ...remaining] = published;
 </section>
 {featured && (
   <section class="recent-section" aria-labelledby="recent-title">
-    <div class="section-heading">
-      <h2 id="recent-title">{labels.recent}</h2>
-      <a href={localPath(lang, '/posts/')}>{labels.archive} <span aria-hidden="true">↗</span></a>
-    </div>
+    <h2 id="recent-title">{labels.recent}</h2>
     <article class:list={['featured', { 'featured-with-cover': featured.data.featuredImage }]}>
       <div class="featured-copy">
-        <p class="meta featured-meta">{featured.data.series[0] ?? featured.data.categories[0]} <span><time datetime={featured.data.date.toISOString()}>{formatDate(featured.data.date, lang)}</time></span></p>
+        <p class="meta featured-meta">
+          <span>{featured.data.series[0] ?? featured.data.categories[0]}</span>
+          <time datetime={featured.data.date.toISOString()}>{formatDate(featured.data.date, lang)}</time>
+          <span>{readMinutes(featured)} {labels.readingTime}</span>
+        </p>
         <h3><a href={postPath(featured)}>{featured.data.title}</a></h3>
         {featured.data.description && <p class="featured-description">{featured.data.description}</p>}
-        <p class="meta">{readMinutes(featured)} {labels.readingTime}</p>
       </div>
+      <span class="row-arrow" aria-hidden="true">→</span>
       {featured.data.featuredImage && (
-        <a href={postPath(featured)} class="featured-cover" aria-hidden="true" tabindex="-1">
+        <div class="featured-cover">
           <ResponsiveImage src={featured.data.featuredImage} alt="" widths={[360, 540, 720, 960, 1200]} sizes="(max-width: 38rem) calc(100vw - 2rem), (max-width: 80rem) 36vw, 29rem" />
-        </a>
+        </div>
       )}
     </article>
     <PostList posts={remaining.slice(0, 3)} lang={lang} />
   </section>
 )}
-<SeriesList posts={published} lang={lang} />
+{series.length > 0 && (
+  <section class="series-section" aria-labelledby="series-title">
+    <h2 id="series-title">{labels.series}</h2>
+    <TermList lang={lang} taxonomy="series" terms={series} />
+  </section>
+)}
