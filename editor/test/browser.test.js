@@ -177,6 +177,30 @@ test('the list shows the site\'s published articles apart from the drafts, and r
   await context.close();
 });
 
+test('a long list of published articles starts short, and Show more opens the rest', async () => {
+  const { context, page } = await signedIn();
+  const posts = Array.from({ length: 15 }, (_, index) => ({
+    title: `Article ${index + 1}`, date: '2024-01-01', lang: 'en', url: `${editor.site.url}/posts/article-${index + 1}/`, source: `article-${index + 1}.en.md`, editable: true,
+  }));
+  // the last article has private changes, which no other list shows
+  const copy = {
+    id: '0123456789abcdef', title: 'Article 15', lang: 'en', updatedAt: '2024-01-02T00:00:00.000Z', path: 'content/posts/article-15.en.md',
+    changed: true, submission: null, published: false, editing: true,
+  };
+  await page.route('**/editor/api/published', (route) => route.fulfill({ json: { posts } }));
+  await page.route('**/editor/api/drafts', (route) => route.fulfill({ json: { drafts: [copy] } }));
+  await page.reload();
+  const more = page.locator('#published-more');
+  await more.waitFor();
+  const visible = () => page.locator('#published li:visible strong').allTextContents();
+  assert.deepEqual(await visible(), [...posts.slice(0, 12), posts[14]].map(({ title }) => title));
+  await more.click();
+  assert.equal((await visible()).length, 15);
+  assert.equal(await more.isVisible(), false);
+  assert.equal(await page.evaluate(() => document.activeElement?.querySelector('strong')?.textContent), 'Article 13', 'the focus moves to the first new row');
+  await context.close();
+});
+
 test('Edit opens a published article in a private draft, and the same draft the next time', async () => {
   const { context, page } = await signedIn();
   const writes = editor.github.writes.length;

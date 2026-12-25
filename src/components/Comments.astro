@@ -40,7 +40,7 @@ search.searchParams.set('q', `is:issue ${Astro.url.pathname.replace(/^\//, '').r
   data-url={remark42 && page}
   data-locale={lang}
 >
-  <h2 id="discussion-title">{labels.discussion}</h2>
+  <h2 id="discussion-title">{labels.comments}</h2>
   <button type="button" class="quiet-button" data-load-comments hidden>{labels.showComments}</button>
   <div data-comments></div>
   {!remark42 && <a href={search}>{labels.onGitHub}</a>}

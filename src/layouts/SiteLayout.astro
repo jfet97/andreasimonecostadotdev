@@ -28,7 +28,7 @@ const feed = localPath(lang, '/index.xml');
 const year = new Date().getUTCFullYear();
 /*
  * The private editor's own origin. With it, the header asks the editor whether its owner is signed in
- * in this browser, and then shows the owner's links instead of Login. Without it, the header shows Login.
+ * in this browser, and then shows the owner's links instead of Sign in. Without it, the header shows Sign in.
  */
 const editorSetting = import.meta.env.PUBLIC_EDITOR_ORIGIN;
 const editorOrigin = editorSetting ? new URL(editorSetting).origin : undefined;
@@ -80,7 +80,7 @@ const nav = [
       <div class="site-controls">
         <div class="language-and-login" data-editor-origin={editorOrigin} data-edit-path={editPath}>
           <a class="language-link" href={alternate ?? localPath(other, '/posts/')} hreflang={other} lang={other} aria-label={languageName[other]}>{other.toUpperCase()}</a>
-          <a class="login-link" href="/editor/" rel="nofollow" data-visitor>Login</a>
+          <a class="login-link" href="/editor/" rel="nofollow" data-visitor>{labels.signIn}</a>
           {editPath && <a class="login-link" rel="nofollow" data-owner="edit" hidden>{labels.edit}</a>}
           <a class="login-link" href="/editor/" rel="nofollow" data-owner="editor" hidden>{labels.editor}</a>
           <a class="login-link" rel="nofollow" data-owner="sign-out" hidden>{labels.signOut}</a>
@@ -98,7 +98,6 @@ const nav = [
     <main id="main" class="shell"><slot /></main>
     <footer class="site-footer shell">
       <div class="footer-identity">
-        <a href={localPath(lang)}>{author}</a>
         <small>© {year} {author}</small>
         <small>P.IVA IT01412620450</small>
       </div>
@@ -116,7 +115,7 @@ const nav = [
       /*
        * The owner's controls. The editor answers only whether its owner is signed in in this browser; the
        * page starts as a visitor's, and shows the owner's links only after a clear yes. Any failure keeps
-       * Login. A page restored from the back-forward cache asks again.
+       * Sign in. A page restored from the back-forward cache asks again.
        */
       const slot = document.querySelector<HTMLElement>('.language-and-login[data-editor-origin]');
       if (slot) {
@@ -142,7 +141,7 @@ const nav = [
             const answer = response.ok ? await response.json() : undefined;
             if (attempt === latest && answer?.signedIn === true) show(true);
           } catch {
-            // the editor did not answer, or refused: Login stays
+            // the editor did not answer, or refused: Sign in stays
           }
         };
         check();

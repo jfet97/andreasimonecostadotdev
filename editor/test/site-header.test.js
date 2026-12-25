@@ -170,16 +170,16 @@ const shown = (page) => page.locator('.language-and-login a:visible').allTextCon
 /** @param {import('playwright').BrowserContext} context */
 const session = async (context) => (await context.cookies()).find((cookie) => cookie.name === '__Host-editor-session');
 
-test('a visitor sees Login, and the site learns only that nobody is signed in', async () => {
+test('a visitor sees Sign in, and the site learns only that nobody is signed in', async () => {
   const context = await profile();
   const { page, answer } = await visit(context, articles.en.path);
   assert.deepEqual(answer, { signedIn: false });
-  assert.deepEqual(await shown(page), ['IT', 'Login']);
+  assert.deepEqual(await shown(page), ['IT', 'Sign in']);
   assert.equal(await page.locator('[data-owner]').count(), 3);
   assert.equal(await page.evaluate(() => document.cookie), '');
 
-  // Login leads to the editor's own sign-in page
-  await page.getByRole('link', { name: 'Login' }).click();
+  // Sign in leads to the editor's own sign-in page
+  await page.getByRole('link', { name: 'Sign in' }).click();
   await page.waitForURL(`${editorOrigin}/editor/`);
   await page.getByText('Sign in with GitHub').waitFor();
   await context.close();
@@ -188,7 +188,7 @@ test('a visitor sees Login, and the site learns only that nobody is signed in', 
   const plain = await browser.newContext({ javaScriptEnabled: false });
   const still = await plain.newPage();
   await still.goto(`${siteOrigin}${articles.en.path}`);
-  assert.deepEqual(await shown(still), ['IT', 'Login']);
+  assert.deepEqual(await shown(still), ['IT', 'Sign in']);
   await plain.close();
 });
 
@@ -452,25 +452,25 @@ test('Sign out asks on the editor and returns to the same page; the drafts stay'
   await answered(page, () => page.getByRole('button', { name: 'Sign out' }).click());
   assert.equal(page.url(), `${siteOrigin}${articles.it.path}`);
   assert.deepEqual(visits.at(-1), { path: articles.it.path, referer: undefined }, 'the editor tells the site nothing');
-  assert.deepEqual(await shown(page), ['EN', 'Login']);
+  assert.deepEqual(await shown(page), ['EN', 'Accedi']);
   assert.equal(await session(context), undefined);
 
-  // a page restored from the back-forward cache shows Login before it asks again
+  // a page restored from the back-forward cache shows Sign in before it asks again
   // the page asks during the event, so the wait for the answer starts before it
   const asked = other.waitForResponse(hintUrl);
   const restored = await other.evaluate(() => {
     dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
     return [...document.querySelectorAll('.language-and-login a')].filter((link) => !(/** @type {HTMLElement} */ (link)).hidden).map((link) => link.textContent);
   });
-  assert.deepEqual(restored, ['IT', 'Login']);
+  assert.deepEqual(restored, ['IT', 'Sign in']);
   await asked;
-  assert.deepEqual(await shown(other), ['IT', 'Login']);
+  assert.deepEqual(await shown(other), ['IT', 'Sign in']);
 
   // Back shows the editor's page, now without a form, then the article as a visitor sees it
   await page.goBack();
   await page.getByText('You are not signed in to the site editor.').waitFor();
   assert.deepEqual(await answered(page, () => page.goBack()), { signedIn: false });
-  assert.deepEqual(await shown(page), ['EN', 'Login']);
+  assert.deepEqual(await shown(page), ['EN', 'Accedi']);
 
   const again = await profile(true);
   const editorPage = await again.newPage();
@@ -480,7 +480,7 @@ test('Sign out asks on the editor and returns to the same page; the drafts stay'
   await context.close();
 });
 
-test('a failed or unexpected answer keeps Login', async () => {
+test('a failed or unexpected answer keeps Sign in', async () => {
   const context = await profile(true);
   const page = await context.newPage();
   for (const [label, handle] of /** @type {const} */ ([
@@ -495,7 +495,7 @@ test('a failed or unexpected answer keeps Login', async () => {
     await page.goto(`${siteOrigin}${articles.en.path}`);
     await Promise.race([failed, done]);
     await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 100)));
-    assert.deepEqual(await shown(page), ['IT', 'Login'], label);
+    assert.deepEqual(await shown(page), ['IT', 'Sign in'], label);
     await page.unroute(hintUrl);
   }
   // and the editor answering again brings the links back

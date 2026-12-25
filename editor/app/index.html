@@ -43,26 +43,27 @@
     <section class="list-section" aria-labelledby="drafts-title">
       <div class="list-head">
         <h2 id="drafts-title">Drafts</h2>
-        <button type="button" id="new-draft" class="primary">New draft</button>
+        <button type="button" id="new-draft" class="primary">Create draft</button>
       </div>
-      <p id="list-empty" class="muted" hidden>No drafts yet. Start one, and it is saved privately as you write.</p>
+      <p id="list-empty" class="muted" hidden>No drafts yet. A draft is private and saves as you write.</p>
       <ul id="drafts" class="articles" role="list"></ul>
     </section>
     <section class="list-section" aria-labelledby="published-title">
       <div class="list-head">
-        <h2 id="published-title">Published articles</h2>
+        <h2 id="published-title">Published</h2>
       </div>
       <div class="published-state">
         <p id="published-state" role="status"></p>
         <button type="button" id="published-retry" class="quiet" hidden>Try again</button>
       </div>
       <ul id="published" class="articles" role="list"></ul>
+      <button type="button" id="published-more" class="quiet" hidden>Show more</button>
     </section>
   </section>
 
   <section id="draft-view" class="draft-view" aria-labelledby="draft-title" hidden>
     <div class="draft-head">
-      <a class="back" href="#/">All drafts</a>
+      <a class="back" href="#/">Articles</a>
       <h1 id="draft-title" class="visually-hidden">Draft</h1>
       <p id="save-state" class="muted" role="status"></p>
     </div>
@@ -126,9 +127,12 @@
           <label for="body">Article text (Markdown)</label>
           <div id="body-box" class="body-box">
             <pre id="body-colors" aria-hidden="true"></pre>
-            <textarea id="body" name="body" spellcheck="true" autocapitalize="sentences" aria-describedby="body-hint"></textarea>
+            <textarea id="body" name="body" spellcheck="true" autocapitalize="sentences"></textarea>
           </div>
-          <p id="body-hint" class="hint">Fenced <code>mermaid</code> blocks become diagrams. Other fenced blocks get syntax highlighting. A quote that starts with the line <code>[!NOTE]</code> becomes a box.</p>
+          <details class="help">
+            <summary>Formatting help</summary>
+            <p class="hint">Fenced <code>mermaid</code> blocks become diagrams. Other fenced blocks get syntax highlighting. A quote that starts with the line <code>[!NOTE]</code> becomes a box.</p>
+          </details>
         </div>
       </form>
 

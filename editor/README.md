@@ -198,12 +198,12 @@ only `EDITOR_SITE_ORIGIN` read it (CORS for that exact origin, `Vary: Origin`,
 `no-store`). It refuses other origins, other methods, preflights and requests
 that are not a script's fetch, without CORS headers, and it never sets a
 cookie. The session cookie stays on the editor's host, so the site's scripts,
-comment scripts included, learn only that answer. A page shows Login first and
+comment scripts included, learn only that answer. A page shows Sign in first and
 switches only on a clear yes; an error, a timeout or any other answer keeps
-Login, and a page restored from the back-forward cache asks again. For the
+Sign in, and a page restored from the back-forward cache asks again. For the
 owner, every page shows Editor and Sign out (Esci in Italian) instead, and the
 page of a published Markdown article also shows Edit (Modifica). Editor opens
-the list page through the site's `/editor/` redirect, as Login does.
+the list page through the site's `/editor/` redirect, as Sign in does.
 Edit opens `/editor/#/edit?path=<address of the article>`: the editor accepts
 only an address that the site's current `/posts.json` lists, for a `.md` file,
 and opens the same draft as the Edit button of the list. Sign out opens
@@ -278,7 +278,7 @@ Keep the real values out of the repository.
 10. **Show the owner's controls in the site's header**: set the repository
     variable `PUBLIC_EDITOR_ORIGIN` (Settings, Secrets and variables, Actions,
     Variables) to `https://EDITOR_HOSTNAME`, after the editor runs. The next
-    site build uses it. Without it, the header shows only Login.
+    site build uses it. Without it, the header shows only Sign in.
 
 11. **Keep the editor up to date**: every release of the site whose commit changes
     the editor also publishes its image, as the tag `editor` of the site's

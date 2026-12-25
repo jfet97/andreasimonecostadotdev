@@ -1,0 +1,38 @@
+---
+import { termPath, type Taxonomy, type Term } from '../lib/content';
+import { copy, type Language } from '../lib/site';
+
+interface Props { lang: Language; taxonomy: Taxonomy; terms: Term[] }
+const { lang, taxonomy, terms } = Astro.props;
+// a longer list starts with this many terms, and a button shows the rest
+const limit = 12;
+const articles = (count: number) => lang === 'en' ? (count === 1 ? 'article' : 'articles') : (count === 1 ? 'articolo' : 'articoli');
+---
+<ul class="term-list" role="list">
+  {terms.map((term) => (
+    <li>
+      <a href={termPath(lang, taxonomy, term.slug)}>
+        <span class="term-label">{term.label}</span>
+        <span class="meta">{term.posts.length}<span class="visually-hidden"> {articles(term.posts.length)}</span></span>
+        <span class="row-arrow" aria-hidden="true">→</span>
+      </a>
+    </li>
+  ))}
+</ul>
+{terms.length > limit && (
+  <button type="button" class="quiet-button show-more" data-show-more={limit} hidden>{copy[lang].showMore}</button>
+  <script is:inline>
+    {
+      // runs before the list is painted; without scripts the whole list stays visible
+      const button = document.currentScript.previousElementSibling;
+      const rest = [...button.previousElementSibling.children].slice(Number(button.dataset.showMore));
+      for (const item of rest) item.hidden = true;
+      button.hidden = false;
+      button.addEventListener('click', () => {
+        for (const item of rest) item.hidden = false;
+        button.hidden = true;
+        rest[0].querySelector('a').focus();
+      });
+    }
+  </script>
+)}
