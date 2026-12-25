@@ -139,6 +139,20 @@ img { max-width: 100%; height: auto; }
   font-weight: 620;
 }
 .action-link:hover { text-decoration: underline; }
+.portrait {
+  position: relative;
+  isolation: isolate;
+  margin: .75rem 1rem .75rem 0;
+}
+.portrait::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: .85rem -.85rem -.85rem .85rem;
+  border: 1px solid var(--accent);
+  border-radius: .45rem;
+  background: var(--accent-paper);
+}
 .portrait img {
   display: block;
   width: 100%;
@@ -445,7 +459,8 @@ img { max-width: 100%; height: auto; }
   .home-hero h1 { grid-column: 1; grid-row: 1; font-size: clamp(2rem, 10vw, 4.2rem); letter-spacing: -.062em; }
   .home-hero p { grid-column: 1 / -1; margin: 1.2rem 0 1.4rem; max-width: 28ch; }
   .home-hero .action-link { grid-column: 1 / -1; justify-self: start; }
-  .portrait { grid-column: 2; grid-row: 1; }
+  .portrait { grid-column: 2; grid-row: 1; margin: 0 .35rem .35rem 0; }
+  .portrait::before { inset: .35rem -.35rem -.35rem .35rem; }
   .featured-with-cover { grid-template-columns: minmax(0, 1fr) auto; }
   .featured-cover { grid-column: 1 / -1; min-height: 10rem; }
   .post-row { grid-template-columns: minmax(0, 1fr) auto; gap: .2rem .75rem; padding: 1.1rem 0; }
